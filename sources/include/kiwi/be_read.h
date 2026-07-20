@@ -12,6 +12,7 @@ struct kiwi_be_startup {
 	int is_ssl_request;
 	int unsupported_request;
 	int is_cancel;
+	uint32_t proto_version;
 	kiwi_key_t key;
 	kiwi_var_t user;
 	kiwi_var_t database;
@@ -31,6 +32,7 @@ enum {
 static inline void kiwi_be_startup_init(kiwi_be_startup_t *su)
 {
 	su->is_cancel = 0;
+	su->proto_version = 0;
 	su->is_ssl_request = 0;
 	su->unsupported_request = 0;
 	kiwi_key_init(&su->key);
@@ -112,11 +114,42 @@ static inline int kiwi_be_read_options(kiwi_be_startup_t *su, char *pos,
 }
 
 #define PG_PROTOCOL(m, n) (((m) << 16) | (n))
+#define PG_PROTOCOL_MAJOR(v) ((int)((v) >> 16))
+#define PG_PROTOCOL_MINOR(v) ((int)((v) & 0x0000ffff))
 #define NEGOTIATE_SSL_CODE PG_PROTOCOL(1234, 5679)
 #define NEGOTIATE_GSS_CODE PG_PROTOCOL(1234, 5680)
 #define CANCEL_REQUEST_CODE PG_PROTOCOL(1234, 5678)
 #define PG_PROTOCOL_LATEST PG_PROTOCOL(3, 0)
-#define PG_PROTOCOL_EARLIEST PG_PROTOCOL(2, 0)
+#define PG_PROTOCOL_EARLIEST PG_PROTOCOL(3, 0)
+
+KIWI_API static inline int kiwi_be_read_cancel_request(char **pos,
+						       uint32_t *pos_size,
+						       kiwi_be_startup_t *su)
+{
+	if (kiwi_unlikely(kiwi_read32(&su->key.key_pid, pos, pos_size) == -1)) {
+		return -1;
+	}
+	if (kiwi_unlikely(kiwi_read32(&su->key.key, pos, pos_size) == -1)) {
+		return -1;
+	}
+	return 0;
+}
+
+KIWI_API static inline int kiwi_protocol_major_supported(uint32_t version)
+{
+	return PG_PROTOCOL_MAJOR(version) >=
+		       PG_PROTOCOL_MAJOR(PG_PROTOCOL_EARLIEST) &&
+	       PG_PROTOCOL_MAJOR(version) <=
+		       PG_PROTOCOL_MAJOR(PG_PROTOCOL_LATEST);
+}
+
+KIWI_API static inline int kiwi_protocol_minor_supported(uint32_t version)
+{
+	return PG_PROTOCOL_MINOR(version) >=
+		       PG_PROTOCOL_MINOR(PG_PROTOCOL_EARLIEST) &&
+	       PG_PROTOCOL_MINOR(version) <=
+		       PG_PROTOCOL_MINOR(PG_PROTOCOL_LATEST);
+}
 
 KIWI_API static inline int kiwi_be_read_startup(char *data, uint32_t size,
 						kiwi_be_startup_t *su,
@@ -128,33 +161,21 @@ KIWI_API static inline int kiwi_be_read_startup(char *data, uint32_t size,
 	uint32_t len;
 	rc = kiwi_read32(&len, &pos, &pos_size);
 	if (kiwi_unlikely(rc == -1)) {
-		return -1;
+		return KIWI_STARTUP_READ_LEN_ERROR;
 	}
 	uint32_t version;
 	rc = kiwi_read32(&version, &pos, &pos_size);
 	if (kiwi_unlikely(rc == -1)) {
-		return -1;
+		return KIWI_STARTUP_READ_VERSION_ERROR;
 	}
 	su->unsupported_request = 0;
 	switch (version) {
-	/* StartupMessage */
-	case PG_PROTOCOL_LATEST:
-		su->is_cancel = 0;
-		rc = kiwi_be_read_options(su, pos, pos_size, vars);
-		if (rc != 0) {
-			return rc;
-		}
-		break;
 	/* CancelRequest */
 	case CANCEL_REQUEST_CODE:
 		su->is_cancel = 1;
-		rc = kiwi_read32(&su->key.key_pid, &pos, &pos_size);
-		if (kiwi_unlikely(rc == -1)) {
-			return -1;
-		}
-		rc = kiwi_read32(&su->key.key, &pos, &pos_size);
-		if (kiwi_unlikely(rc == -1)) {
-			return -1;
+		rc = kiwi_be_read_cancel_request(&pos, &pos_size, su);
+		if (rc == -1) {
+			return KIWI_STARTUP_CANCEL_READ_ERROR;
 		}
 		break;
 	/* SSLRequest */
@@ -163,14 +184,26 @@ KIWI_API static inline int kiwi_be_read_startup(char *data, uint32_t size,
 		break;
 	/* GSSRequest */
 	case NEGOTIATE_GSS_CODE:
-	/* V2 protocol startup */
-	case PG_PROTOCOL_EARLIEST:
 		su->unsupported_request = 1;
 		break;
 	default:
-		return -1;
+		/* StartupMessage */
+
+		su->proto_version = version;
+
+		if (!kiwi_protocol_major_supported(version)) {
+			return KIWI_STARTUP_INVALID_MAJOR_ERROR;
+		}
+
+		rc = kiwi_be_read_options(su, pos, pos_size, vars);
+		if (rc != 0) {
+			return rc;
+		}
+
+		break;
 	}
-	return 0;
+
+	return KIWI_STARTUP_READ_OK;
 }
 
 KIWI_API static inline int kiwi_be_read_password(char *data, uint32_t size,
