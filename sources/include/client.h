@@ -50,6 +50,8 @@ struct od_client {
 	kiwi_be_startup_t startup;
 	kiwi_vars_t vars;
 	kiwi_key_t key;
+	machine_msg_t *startup_raw;
+	int replication_proxy;
 
 	/* do not set this field directly, use od_server_attach_client */
 	od_server_t *server;

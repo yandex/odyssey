@@ -56,6 +56,8 @@ for all Odyssey rules.
 | `max_sigterms_to_die`                      | int              | `3`         | SIGHUP  | Max SIGTERMs before hard exit                         |
 | `enable_host_watcher`                      | int(bool)        | `3`         | restart | Start host cpu and mem consumption watcher thread      |
 | `smart_search_path_enquoting`              | int(bool)        | `no`        | SIGHUP | Smart enquoting when `search_path` deploing to server connect      |
+| `replication_proxy_phys`                    | int (bool)       | `no`        | SIGHUP  | Proxy physical replication to the first remote endpoint           |
+| `replication_proxy_logic`                    | int (bool)       | `no`        | SIGHUP  | Proxy logical replication to the first remote endpoint            |
 
 
 
@@ -552,3 +554,22 @@ Default is `no`.
 
 `smart_search_path_enquoting yes`
 
+
+
+## **replication_proxy_phys**, **replication_proxy_logic**
+*yes|no*
+
+When enabled, matching physical (`replication=true`) or logical
+(`replication=database`) connections are forwarded to the first endpoint
+of the first remote storage. Odyssey bypasses route matching, client
+authentication, HBA checks, pooling, balancing and endpoint fallback. The
+backend server authenticates the client; each connection uses a dedicated
+backend connection which is closed when the client disconnects. Backend TLS
+is controlled by the storage's `tls` settings.
+
+Cancel requests cannot be forwarded because Odyssey does not learn the
+backend key data returned during the proxied startup.
+
+`replication_proxy_phys yes`
+
+`replication_proxy_logic yes`
