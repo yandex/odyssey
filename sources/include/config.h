@@ -127,6 +127,8 @@ struct od_config {
 	int cancel_max_inflight;
 
 	int virtual_processing; /* enables some cases for full-virtual query processing */
+	int replication_proxy_phys;
+	int replication_proxy_logic;
 
 	char availability_zone[OD_MAX_AVAILABILITY_ZONE_LENGTH];
 

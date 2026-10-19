@@ -86,6 +86,8 @@ void od_config_init(od_config_t *config)
 	config->cancel_queue_timeout_ms = -1;
 	config->cancel_max_inflight = -1;
 	config->virtual_processing = 0;
+	config->replication_proxy_phys = 0;
+	config->replication_proxy_logic = 0;
 
 	config->graceful_shutdown_timeout_ms = 30 * 1000; /* 30 seconds */
 
@@ -123,6 +125,10 @@ void od_config_reload(od_config_t *current_config, od_config_t *new_config)
 	current_config->smart_search_path_enquoting =
 		new_config->smart_search_path_enquoting;
 	current_config->disable_nolinger = new_config->disable_nolinger;
+	current_config->replication_proxy_phys =
+		new_config->replication_proxy_phys;
+	current_config->replication_proxy_logic =
+		new_config->replication_proxy_logic;
 	current_config->graceful_shutdown_timeout_ms =
 		new_config->graceful_shutdown_timeout_ms;
 }
@@ -439,6 +445,10 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 		       "soft_oom:         DISABLED");
 	}
 
+	od_log(logger, "config", NULL, NULL, "replication_proxy_phys   %s",
+	       od_config_yes_no(config->replication_proxy_phys));
+	od_log(logger, "config", NULL, NULL, "replication_proxy_logic  %s",
+	       od_config_yes_no(config->replication_proxy_logic));
 	od_log(logger, "config", NULL, NULL, "SCRAM auth method:       OK");
 
 	od_log(logger, "config", NULL, NULL, "\n");

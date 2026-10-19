@@ -40,6 +40,8 @@ void od_client_init(od_client_t *client)
 	kiwi_be_startup_init(&client->startup);
 	kiwi_vars_init(&client->vars);
 	kiwi_key_init(&client->key);
+	client->startup_raw = NULL;
+	client->replication_proxy = 0;
 
 	od_io_init(&client->io);
 
@@ -98,6 +100,7 @@ void od_client_free(od_client_t *client)
 	client->scram_key_valid = 0;
 
 	machine_msg_free_safe(client->read_msg);
+	machine_msg_free_safe(client->startup_raw);
 
 	od_free(client);
 }

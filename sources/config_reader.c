@@ -204,6 +204,8 @@ typedef enum {
 	OD_LGROUP_QUERY_DB,
 	OD_LGROUP_CHECKER_INTERVAL,
 	OD_LVIRTUAL_PROC,
+	OD_LREPLICATION_PROXY_PHYS,
+	OD_LREPLICATION_PROXY_LOGIC,
 	OD_LSOFT_OOM,
 	OD_LLIMIT,
 	OD_LPROCESS,
@@ -441,6 +443,8 @@ static od_keyword_t od_config_keywords[] = {
 
 	/* full virtual processing */
 	od_keyword("virtual_processing", OD_LVIRTUAL_PROC),
+	od_keyword("replication_proxy_phys", OD_LREPLICATION_PROXY_PHYS),
+	od_keyword("replication_proxy_logic", OD_LREPLICATION_PROXY_LOGIC),
 
 	/* stats */
 	od_keyword("quantiles", OD_LQUANTILES),
@@ -3468,6 +3472,18 @@ static int od_config_reader_parse(od_config_reader_t *reader,
 		case OD_LVIRTUAL_PROC:
 			if (!od_config_reader_yes_no(
 				    reader, &config->virtual_processing)) {
+				goto error;
+			}
+			continue;
+		case OD_LREPLICATION_PROXY_PHYS:
+			if (!od_config_reader_yes_no(
+				    reader, &config->replication_proxy_phys)) {
+				goto error;
+			}
+			continue;
+		case OD_LREPLICATION_PROXY_LOGIC:
+			if (!od_config_reader_yes_no(
+				    reader, &config->replication_proxy_logic)) {
 				goto error;
 			}
 			continue;
