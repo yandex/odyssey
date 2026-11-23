@@ -129,6 +129,8 @@ struct od_config {
 	int virtual_processing; /* enables some cases for full-virtual query processing */
 	int replication_proxy_phys;
 	int replication_proxy_logic;
+	int replication_proxy_phys_set;
+	int replication_proxy_logic_set;
 
 	char availability_zone[OD_MAX_AVAILABILITY_ZONE_LENGTH];
 

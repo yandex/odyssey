@@ -58,6 +58,7 @@ for all Odyssey rules.
 | `smart_search_path_enquoting`              | int(bool)        | `no`        | SIGHUP | Smart enquoting when `search_path` deploing to server connect      |
 | `replication_proxy_phys`                    | int (bool)       | `no`        | SIGHUP  | Proxy physical replication to the first remote endpoint           |
 | `replication_proxy_logic`                    | int (bool)       | `no`        | SIGHUP  | Proxy logical replication to the first remote endpoint            |
+| `replication_proxy`                          | int (bool)       | `no`        | SIGHUP  | Alias for both replication proxy options                          |
 
 
 
@@ -556,8 +557,12 @@ Default is `no`.
 
 
 
-## **replication_proxy_phys**, **replication_proxy_logic**
+## **replication_proxy**, **replication_proxy_phys**, **replication_proxy_logic**
 *yes|no*
+
+`replication_proxy` enables or disables both proxy modes. An explicit
+`replication_proxy_phys` or `replication_proxy_logic` setting takes
+precedence for that mode, regardless of configuration order.
 
 When enabled, matching physical (`replication=true`) or logical
 (`replication=database`) connections are forwarded to the first endpoint

@@ -88,6 +88,8 @@ void od_config_init(od_config_t *config)
 	config->virtual_processing = 0;
 	config->replication_proxy_phys = 0;
 	config->replication_proxy_logic = 0;
+	config->replication_proxy_phys_set = 0;
+	config->replication_proxy_logic_set = 0;
 
 	config->graceful_shutdown_timeout_ms = 30 * 1000; /* 30 seconds */
 
