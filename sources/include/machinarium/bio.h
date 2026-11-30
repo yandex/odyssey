@@ -10,6 +10,7 @@
 #include <sys/uio.h>
 
 #include <machinarium/machinarium.h>
+#include <machinarium/build.h>
 #include <machinarium/io.h>
 
 struct mm_bio_methods {
@@ -45,6 +46,24 @@ extern const mm_bio_methods_t mm_bio_socket_methods;
 extern const mm_bio_methods_t mm_bio_tls_methods;
 extern const mm_bio_methods_t mm_bio_zpq_methods;
 extern const mm_bio_methods_t mm_bio_buf_methods;
+
+#ifdef HAVE_IO_URING
+#include <machinarium/list.h>
+
+struct io_uring;
+struct io_uring_cqe;
+typedef struct {
+	struct io_uring *ring;
+	mm_list_t deferred;
+} mm_bio_uring_t;
+/* One owner per ring. After a submit frees SQ space, prepare deferred
+ * requests and submit that batch before waiting for CQEs. Dispatch both
+ * RECV and CANCEL completions on this machine, including after close. */
+void mm_bio_uring_init(mm_bio_uring_t *, struct io_uring *);
+void mm_bio_uring_prepare(mm_bio_uring_t *);
+int mm_bio_socket_uring_attach(mm_io_t *, mm_bio_uring_t *);
+void mm_bio_socket_uring_complete(const struct io_uring_cqe *);
+#endif
 
 /* attach the buf layer on top of the stack */
 int mm_bio_buf_attach(mm_io_t *, size_t write_size, size_t read_size);

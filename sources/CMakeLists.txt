@@ -590,6 +590,10 @@ set(od_test_src
     tests/odyssey/test_soft_oom.c
     tests/odyssey/test_wait_event.c)
 
+if (HAVE_IO_URING)
+    list(APPEND od_test_src tests/machinarium/test_uring_socket_bio.c)
+endif()
+
 include_directories("${PROJECT_SOURCE_DIR}/tests")
 include_directories("${PROJECT_BINARY_DIR}/tests")
 
