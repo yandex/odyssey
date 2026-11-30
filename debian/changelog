@@ -1,3 +1,10 @@
+odyssey (1.5.4-1) unstable; urgency=medium
+
+  * proxy physical and logical replication connections directly to PostgreSQL
+  * add replication_proxy as an alias for both proxy settings
+
+ -- Yandex Database Team <mdb-admin@yandex-team.ru>  Mon, 30 Nov 2026 16:30:12 +0500
+
 odyssey (1.5.3-1) unstable; urgency=medium
 
   * Fix error code on SCRAM auth (#1865), require full-length SCRAM client proof (#1616)
