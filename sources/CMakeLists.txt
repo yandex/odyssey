@@ -184,6 +184,7 @@ if (BUILD_IO_URING)
     endif()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing>=2.2)
+    list(APPEND od_src machinarium/uring_loop.c)
     set(HAVE_IO_URING ON)
     set(od_libraries ${od_libraries} PkgConfig::LIBURING)
 endif()
@@ -591,7 +592,8 @@ set(od_test_src
     tests/odyssey/test_wait_event.c)
 
 if (HAVE_IO_URING)
-    list(APPEND od_test_src tests/machinarium/test_uring_socket_bio.c)
+    list(APPEND od_test_src tests/machinarium/test_uring_socket_bio.c
+                            tests/machinarium/test_uring_loop.c)
 endif()
 
 include_directories("${PROJECT_SOURCE_DIR}/tests")

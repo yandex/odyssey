@@ -18,7 +18,7 @@ struct mm_loop {
 	mm_poll_t *poll;
 };
 
-int mm_loop_init(mm_loop_t *);
+int mm_loop_init(mm_loop_t *, mm_pollif_t *);
 int mm_loop_shutdown(mm_loop_t *);
 int mm_loop_step(mm_loop_t *);
 

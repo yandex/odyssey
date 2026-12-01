@@ -15,11 +15,14 @@
 int mm_io_close(mm_io_t *obj)
 {
 	mm_io_t *io = mm_cast(mm_io_t *, obj);
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	if (io->fd == -1) {
 		mm_errno_set(EBADF);
 		return -1;
 	}
-	if (io->attached) {
+	if (io->attached == MM_IO_ATTACHED_POLL) {
 		mm_io_detach(obj);
 	}
 	/*

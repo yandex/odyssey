@@ -158,6 +158,7 @@ typedef struct {
 struct mm_bio_recv {
 	mm_bio_uring_t *owner;
 	mm_list_t link;
+	mm_list_t socket_link;
 	mm_bio_recv_op_t read_op;
 	mm_bio_recv_op_t cancel_op;
 	mm_io_t *io;
@@ -172,6 +173,8 @@ void mm_bio_uring_init(mm_bio_uring_t *owner, struct io_uring *ring)
 {
 	owner->ring = ring;
 	mm_list_init(&owner->deferred);
+	mm_list_init(&owner->sockets);
+	owner->outstanding = 0;
 }
 
 void mm_bio_uring_prepare(mm_bio_uring_t *owner)
@@ -192,6 +195,7 @@ void mm_bio_uring_prepare(mm_bio_uring_t *owner)
 			io_uring_prep_cancel(sqe, &recv->read_op, 0);
 			op = &recv->cancel_op;
 		}
+		owner->outstanding++;
 		op->recv = recv;
 		io_uring_sqe_set_data(sqe, op);
 		recv->state = RECV_PENDING;
@@ -215,6 +219,9 @@ static int mm_bio_recv_pending(mm_bio_t *bio)
 
 static ssize_t mm_bio_recv_read(mm_bio_t *bio, void *buf, size_t size)
 {
+	if (mm_io_check_owner(bio->io) == -1) {
+		return -1;
+	}
 	mm_bio_recv_t *recv = bio->state;
 	mm_io_t *io = bio->io;
 	mm_errno_set(0);
@@ -268,8 +275,16 @@ void mm_bio_socket_uring_complete(const struct io_uring_cqe *cqe)
 {
 	mm_bio_recv_op_t *op = io_uring_cqe_get_data(cqe);
 	mm_bio_recv_t *recv = op->recv;
+	recv->owner->outstanding--;
 	op->recv = NULL;
 	if (recv->io == NULL) {
+		if (op == &recv->cancel_op && recv->read_op.recv &&
+		    cqe->res < 0 && cqe->res != -ENOENT &&
+		    cqe->res != -EALREADY) {
+			/* The rejected cancel did not wake the original RECV. */
+			mm_bio_recv_queue(recv);
+			return;
+		}
 		/* CANCEL targets the address of read_op. Keep it unique until
 		 * both CQEs arrive, even if RECV wins the race with CANCEL. */
 		if (!recv->read_op.recv && !recv->cancel_op.recv) {
@@ -282,12 +297,18 @@ void mm_bio_socket_uring_complete(const struct io_uring_cqe *cqe)
 	recv->state =
 		machine_errno_retryable(-cqe->res) ? RECV_IDLE : RECV_READY;
 	recv->io->read_ready = 1;
-	mm_cond_signal(&recv->io->cond);
+	mm_io_t *io = recv->io;
+	mm_cond_signal(io->recv_machine ? &io->recv_cond : &io->cond);
 }
 
 static void mm_bio_recv_free(mm_bio_t *bio)
 {
 	mm_bio_recv_t *recv = bio->state;
+	mm_list_unlink(&recv->socket_link);
+	if (bio->io->attached == MM_IO_ATTACHED_RECV) {
+		bio->io->attached = MM_IO_DETACHED;
+		bio->io->recv_machine = NULL;
+	}
 	mm_bio_init(bio, &mm_bio_socket_methods, bio->io, NULL);
 	if (recv->state == RECV_PENDING) {
 		recv->io = NULL;
@@ -330,7 +351,26 @@ int mm_bio_socket_uring_attach(mm_io_t *io, mm_bio_uring_t *owner)
 	}
 	recv->io = io;
 	recv->owner = owner;
+	mm_list_append(&owner->sockets, &recv->socket_link);
 	mm_bio_init(bio, &mm_bio_recv_methods, io, recv);
 	return 0;
+}
+
+void mm_bio_uring_shutdown(mm_bio_uring_t *owner)
+{
+	/* A stopped machine may still own open sockets. Unlink their BIOs
+	 * before draining, so a late CQE cannot wake a stopped coroutine. */
+	while (!mm_list_empty(&owner->sockets)) {
+		mm_bio_recv_t *recv = mm_container_of(
+			owner->sockets.next, mm_bio_recv_t, socket_link);
+		mm_io_t *io = recv->io;
+		if (!io->error) {
+			io->error = ECANCELED;
+		}
+		io->connected = 0;
+		io->read_ready = 0;
+		mm_cond_init(&io->recv_cond);
+		mm_bio_free(&io->bio_slots[MM_BIO_SOCKET]);
+	}
 }
 #endif

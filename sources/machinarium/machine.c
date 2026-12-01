@@ -17,6 +17,10 @@
 #include <machinarium/lrand48.h>
 #include <machinarium/mm.h>
 
+#ifdef HAVE_IO_URING
+#include <machinarium/uring_loop.h>
+#endif
+
 #ifdef HAVE_TSAN
 #include <sanitizer/tsan_interface.h>
 #endif
@@ -117,8 +121,9 @@ static void *machine_main(void *arg)
 	return NULL;
 }
 
-static int64_t machine_create_impl(int64_t forced_id, char *name,
-				   machine_coroutine_t function, void *arg)
+static int64_t machine_create_impl(mm_pollif_t *iface, int64_t forced_id,
+				   char *name, machine_coroutine_t function,
+				   void *arg)
 {
 	mm_machine_t *machine;
 	machine = mm_malloc(sizeof(*machine));
@@ -176,9 +181,11 @@ static int64_t machine_create_impl(int64_t forced_id, char *name,
 
 	mm_scheduler_init(&machine->scheduler);
 	int rc;
-	rc = mm_loop_init(&machine->loop);
+	rc = mm_loop_init(&machine->loop, iface);
 	if (rc < 0) {
 		mm_scheduler_free(&machine->scheduler);
+		mm_free(machine->name);
+		mm_wait_flag_destroy(machine->join_flag);
 		mm_free(machine);
 		return -1;
 	}
@@ -235,14 +242,23 @@ MACHINE_API int64_t machine_reserve_ids(int count)
 MACHINE_API int64_t machine_create_at(uint64_t machine_id, char *name,
 				      machine_coroutine_t function, void *arg)
 {
-	return machine_create_impl((int64_t)machine_id, name, function, arg);
+	return machine_create_impl(NULL, (int64_t)machine_id, name, function,
+				   arg);
 }
 
 MACHINE_API int64_t machine_create(char *name, machine_coroutine_t function,
 				   void *arg)
 {
-	return machine_create_impl(-1, name, function, arg);
+	return machine_create_impl(NULL, -1, name, function, arg);
 }
+
+#ifdef HAVE_IO_URING
+int64_t mm_machine_create_uring(char *name, machine_coroutine_t function,
+				void *arg)
+{
+	return machine_create_impl(&mm_uring_if, -1, name, function, arg);
+}
+#endif
 
 MACHINE_API int machine_wait(uint64_t machine_id)
 {

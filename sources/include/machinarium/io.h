@@ -10,6 +10,7 @@
 
 #include <machinarium/machinarium.h>
 
+#include <machinarium/build.h>
 #include <machinarium/fd.h>
 #include <machinarium/cond.h>
 #include <machinarium/tls.h>
@@ -57,10 +58,17 @@ enum {
 	MM_IO_WANT_WRITE = 1 << 1,
 };
 
+enum { MM_IO_DETACHED, MM_IO_ATTACHED_POLL, MM_IO_ATTACHED_RECV };
+
 struct mm_io {
 	int fd;
 	mm_fd_t handle;
 	int attached;
+#ifdef HAVE_IO_URING
+	mm_machine_t *recv_machine;
+	/* Only RECV completions signal this condition. It has no peers. */
+	mm_cond_t recv_cond;
+#endif
 	int is_unix_socket;
 	int is_eventfd;
 	int opt_nodelay;
@@ -97,6 +105,33 @@ struct mm_io {
 	int read_ready;
 };
 
+/* A loop-bound receive and its waiters belong to the same machine. */
+static inline int mm_io_check_owner(mm_io_t *io)
+{
+#ifdef HAVE_IO_URING
+	if (mm_unlikely(io->recv_machine && io->recv_machine != mm_self)) {
+		mm_errno_set(EXDEV);
+		return -1;
+	}
+#else
+	(void)io;
+#endif
+	return 0;
+}
+
+static inline int mm_io_check_peer(mm_io_t *io)
+{
+#ifdef HAVE_IO_URING
+	if (mm_unlikely(io->recv_machine)) {
+		mm_errno_set(io->recv_machine == mm_self ? ENOTSUP : EXDEV);
+		return -1;
+	}
+#else
+	(void)io;
+#endif
+	return 0;
+}
+
 mm_io_t *mm_io_create(void);
 void mm_io_free(mm_io_t *);
 
@@ -117,6 +152,9 @@ int mm_io_verify(mm_io_t *, char *common_name);
 int mm_io_format_socket_addr(mm_io_t *io, char *buf, size_t buflen);
 
 int mm_io_attach(mm_io_t *);
+#ifdef HAVE_IO_URING
+int mm_io_attach_uring(mm_io_t *);
+#endif
 int mm_io_detach(mm_io_t *);
 int mm_io_is_tls(mm_io_t *);
 char *mm_io_error(mm_io_t *);

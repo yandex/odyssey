@@ -445,7 +445,7 @@ const mm_bio_methods_t mm_bio_buf_methods = {
 struct iovec mm_io_buf_peek(mm_io_t *io)
 {
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
-	if (slot->methods == NULL) {
+	if (mm_io_check_owner(io) == -1 || slot->methods == NULL) {
 		struct iovec empty = { NULL, 0 };
 		return empty;
 	}
@@ -462,7 +462,7 @@ struct iovec mm_io_buf_peek(mm_io_t *io)
 void mm_io_buf_peek_commit(mm_io_t *io, size_t size)
 {
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
-	if (slot->methods == NULL) {
+	if (mm_io_check_owner(io) == -1 || slot->methods == NULL) {
 		return;
 	}
 
@@ -475,6 +475,9 @@ void mm_io_buf_peek_commit(mm_io_t *io, size_t size)
 
 ssize_t mm_io_buf_try_refill(mm_io_t *io)
 {
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
 	if (slot->methods == NULL) {
 		mm_errno_set(EINVAL);
@@ -538,6 +541,9 @@ ssize_t mm_io_buf_try_refill(mm_io_t *io)
  */
 int mm_io_buf_below_pending(mm_io_t *io)
 {
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
 	if (slot->methods == NULL) {
 		return mm_bio_read_pending(io->bio);
