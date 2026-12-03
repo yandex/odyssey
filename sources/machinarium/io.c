@@ -469,11 +469,12 @@ int mm_io_detach(mm_io_t *io)
 	if (mm_io_check_owner(io) == -1) {
 		return -1;
 	}
-	if (io->attached == MM_IO_ATTACHED_RECV) {
-		mm_errno_set(ENOTSUP);
-		return -1;
-	}
 	mm_errno_set(0);
+#ifdef HAVE_IO_URING
+	if (io->attached == MM_IO_ATTACHED_RECV) {
+		return mm_bio_socket_uring_detach(io);
+	}
+#endif
 	if (!io->attached) {
 		mm_errno_set(ENOTCONN);
 		return -1;

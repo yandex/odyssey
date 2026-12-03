@@ -112,6 +112,7 @@ static void buffered_read_owner(void *arg)
 	machine_msg_free(msg);
 	struct iovec before = mm_io_buf_peek(io);
 	test(before.iov_len == 2);
+	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
 	/* A condition with no stable owner cannot receive loop completions. */
 	mm_io_t *unbound = mm_io_create();
 	test(unbound != NULL);
@@ -155,28 +156,46 @@ static void read_deferred(void *arg)
 
 	int *fd = arg;
 	mm_io_t *io = attach_reader(fd[0]);
+	test(mm_io_buf_enable(io, 0, 8) == 0);
+	test(machine_read_raw(io, &byte, 1) == -1);
+	test(machine_errno() == EWOULDBLOCK);
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	test(owner != NULL && !mm_list_empty(&owner->deferred));
+	/* Detach can withdraw the deferred RECV while the SQ is still full. */
+	test(mm_io_detach(io) == 0);
+	test(mm_list_empty(&owner->deferred));
+	test(mm_io_attach_uring(io) == 0);
 	test(machine_read_raw(io, &byte, 1) == -1);
 	test(machine_errno() == EWOULDBLOCK);
 	/* A due timer makes the loop poll with zero timeout before resuming
 	 * this coroutine. Space from the first submit must be used now. */
-	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
-	test(owner != NULL && !mm_list_empty(&owner->deferred));
 	machine_sleep(0);
 	test(mm_list_empty(&owner->deferred));
-	test(write(fd[1], "x", 1) == 1);
-	/* The byte is still in the socket, outside the BIO's read buffer. */
+	test(write(fd[1], "xy", 2) == 2);
+	/* The loop has not delivered the RECV completion yet. */
 	test(machine_read_pending(io) == 0);
 	machine_msg_t *msg = machine_read(io, 1, 500);
 	test(msg != NULL && *(char *)machine_msg_data(msg) == 'x');
 	machine_msg_free(msg);
-	test(mm_io_close(io) == 0);
-	mm_io_free(io);
+	test(mm_io_buf_peek(io).iov_len == 1);
 
+	/* Closing the silent readers fills the SQ with their cancellations. */
 	for (int i = 0; i < SILENT_SOCKETS; i++) {
 		test(mm_io_close(silent[i]) == 0);
 		mm_io_free(silent[i]);
 		test(close(peers[i]) == 0);
 	}
+	test(mm_io_buf_try_refill(io) == -1 && machine_errno() == EWOULDBLOCK);
+	test(!mm_list_empty(&owner->deferred));
+	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
+	/* 'y' is buffered. The deferred RECV must still wake us for 'z'. */
+	test(write(fd[1], "z", 1) == 1);
+	test(mm_io_wait(io, 500) == MM_COND_WAIT_OK);
+	msg = machine_read(io, 2, 500);
+	test(msg != NULL && memcmp(machine_msg_data(msg), "yz", 2) == 0);
+	machine_msg_free(msg);
+	test(mm_io_close(io) == 0);
+	mm_io_free(io);
 }
 
 static void close_pending(void *arg)
@@ -184,6 +203,44 @@ static void close_pending(void *arg)
 	int *fd = arg;
 	mm_io_t *io = attach_reader(fd[0]);
 	timed_reader(io);
+	test(mm_io_close(io) == 0);
+	mm_io_free(io);
+}
+
+static void detach_with_waiter(void *arg)
+{
+	mm_io_t *io = arg;
+	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	/* Only the reader's RECV is in flight. */
+	test(owner->outstanding == 1 && mm_list_empty(&owner->deferred));
+}
+
+static void detach_after_timeout(void *arg)
+{
+	int *fd = arg;
+	mm_io_t *io = attach_reader(fd[0]);
+	/* The helper runs once this reader parks in machine_read(). */
+	test(machine_coroutine_create(detach_with_waiter, io) >= 0);
+	timed_reader(io);
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	test(owner->outstanding == 1 && io_uring_sq_ready(owner->ring) == 0);
+	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
+
+	uint64_t deadline = machine_time_ms() + 2000;
+	do {
+		machine_sleep(0);
+		if (mm_io_detach(io) == 0) {
+			break;
+		}
+		test(machine_errno() == EBUSY);
+		test(machine_time_ms() < deadline);
+	} while (1);
+
+	test(owner->outstanding == 0 && mm_io_connected(io));
+	char byte;
+	test(write(fd[1], "x", 1) == 1);
+	test(machine_read_raw(io, &byte, 1) == 1 && byte == 'x');
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
 }
@@ -282,6 +339,7 @@ void machinarium_test_uring_loop(void)
 	run_machine(read_after_timeout);
 	run_machine(buffered_read_owner);
 	run_machine(close_pending);
+	run_machine(detach_after_timeout);
 	run_machine(reclaim_after_stop);
 	run_machine(read_deferred);
 	shutdown_cancel_error();

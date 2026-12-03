@@ -1,5 +1,7 @@
 #include <liburing.h>
 #include <machinarium/bio.h>
+#include <machinarium/machine.h>
+#include <machinarium/uring_loop.h>
 #include <tests/odyssey_test.h>
 
 enum { RING_SIZE = 8 };
@@ -11,7 +13,7 @@ struct peer {
 	int writer;
 };
 
-static mm_io_t *open_pair(struct peer *p, int *writer)
+static mm_io_t *create_pair(int *writer)
 {
 	int fd[2];
 	test(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd) == 0);
@@ -21,6 +23,12 @@ static mm_io_t *open_pair(struct peer *p, int *writer)
 	io->is_unix_socket = 1;
 	test(mm_io_socket_set(io, fd[0]) == 0);
 	io->connected = 1;
+	return io;
+}
+
+static mm_io_t *open_pair(struct peer *p, int *writer)
+{
+	mm_io_t *io = create_pair(writer);
 	test(mm_bio_socket_uring_attach(io, &p->owner) == 0);
 	return io;
 }
@@ -42,21 +50,26 @@ static void first_reader(void *arg)
 	test(machine_errno() == ETIMEDOUT);
 }
 
-static struct io_uring_cqe *wait_cqe(struct peer *p)
+static struct io_uring_cqe *wait_cqe(struct io_uring *ring)
 {
 	struct __kernel_timespec timeout = { .tv_sec = 2 };
 	struct io_uring_cqe *cqe;
-	errno = -io_uring_wait_cqe_timeout(&p->ring, &cqe, &timeout);
+	errno = -io_uring_wait_cqe_timeout(ring, &cqe, &timeout);
 	test(errno == 0);
 	return cqe;
 }
 
-static void complete(struct peer *p, int expected)
+static void complete_bio(struct io_uring *ring, int expected)
 {
-	struct io_uring_cqe *cqe = wait_cqe(p);
+	struct io_uring_cqe *cqe = wait_cqe(ring);
 	test(cqe->res == expected);
 	mm_bio_socket_uring_complete(cqe);
-	io_uring_cqe_seen(&p->ring, cqe);
+	io_uring_cqe_seen(ring, cqe);
+}
+
+static void complete(struct peer *p, int expected)
+{
+	complete_bio(&p->ring, expected);
 }
 
 static void finish_input(void *arg)
@@ -101,21 +114,21 @@ static void test_timeout(struct peer *p)
 }
 
 /* Exercise both delivery orders with real CQEs, independent of kernel order. */
-static void complete_cancel(struct peer *p, int recv_result, int cancel_result,
-			    int cancel_first)
+static void complete_cancel(struct io_uring *ring, int recv_result,
+			    int cancel_result, int cancel_first)
 {
 	struct __kernel_timespec timeout = { .tv_sec = 2 };
 	struct io_uring_cqe *cqes[2];
-	errno = -io_uring_wait_cqes(&p->ring, cqes, 2, &timeout, NULL);
+	errno = -io_uring_wait_cqes(ring, cqes, 2, &timeout, NULL);
 	test(errno == 0);
-	test(io_uring_peek_batch_cqe(&p->ring, cqes, 2) == 2);
+	test(io_uring_peek_batch_cqe(ring, cqes, 2) == 2);
 	int cancel = cqes[0]->res == cancel_result ? 0 : 1;
 	test(cqes[cancel]->res == cancel_result);
 	test(cqes[1 - cancel]->res == recv_result);
 	int first = cancel_first ? cancel : 1 - cancel;
 	mm_bio_socket_uring_complete(cqes[first]);
 	mm_bio_socket_uring_complete(cqes[1 - first]);
-	io_uring_cq_advance(&p->ring, 2);
+	io_uring_cq_advance(ring, 2);
 }
 
 static void test_close(struct peer *p, int submit_first)
@@ -130,7 +143,7 @@ static void test_close(struct peer *p, int submit_first)
 	mm_bio_uring_prepare(&p->owner);
 	test(io_uring_submit(&p->ring) == (submit_first ? 1 : 2));
 	/* The peer stays open and silent until the original RECV is reaped. */
-	complete_cancel(p, -ECANCELED, 0, submit_first);
+	complete_cancel(&p->ring, -ECANCELED, 0, submit_first);
 	test(close(p->writer) == 0);
 }
 
@@ -143,7 +156,7 @@ static void test_free(struct peer *p, int receive_first)
 	if (receive_first) {
 		/* Leave the completed RECV undispatched until after free. */
 		test(write(p->writer, "a", 1) == 1);
-		test(wait_cqe(p)->res == 1);
+		test(wait_cqe(&p->ring)->res == 1);
 	}
 	mm_io_free(p->io);
 	char byte;
@@ -152,9 +165,9 @@ static void test_free(struct peer *p, int receive_first)
 	mm_bio_uring_prepare(&p->owner);
 	test(io_uring_submit(&p->ring) == 1);
 	if (receive_first) {
-		complete_cancel(p, 1, -ENOENT, 0);
+		complete_cancel(&p->ring, 1, -ENOENT, 0);
 	} else {
-		complete_cancel(p, -ECANCELED, 0, 1);
+		complete_cancel(&p->ring, -ECANCELED, 0, 1);
 	}
 	test(write(p->writer, "y", 1) == 1);
 	test(read(saved, &byte, 1) == 1 && byte == 'y');
@@ -170,7 +183,7 @@ static void test_full_sq(struct peer *p)
 	expect_blocked(completed);
 	test(io_uring_submit(&p->ring) == 1);
 	test(write(writer, "x", 1) == 1);
-	test(wait_cqe(p)->res == 1);
+	test(wait_cqe(&p->ring)->res == 1);
 
 	mm_io_t *readers[RING_SIZE + 1];
 	int writers[RING_SIZE + 1];
@@ -276,6 +289,135 @@ static void test_cached_error(struct peer *p, int with_data)
 	test(close(p->writer) == 0);
 }
 
+static void expect_busy_detach(mm_io_t *io)
+{
+	test(mm_io_detach(io) == -1);
+	test(machine_errno() == EBUSY);
+}
+
+static void deliver_recv(void *arg)
+{
+	mm_bio_socket_uring_complete(arg);
+}
+
+static void test_detach_read_wins(mm_bio_uring_t *owner, int cancel_first)
+{
+	int writer;
+	mm_io_t *io = create_pair(&writer);
+	test(mm_io_attach_uring(io) == 0);
+	struct io_uring *ring = owner->ring;
+
+	expect_blocked(io);
+	test(io_uring_submit(ring) == 1);
+	test(write(writer, "abcdefghijkl", 12) == 12);
+	/* The kernel has consumed the bytes, but the BIO still owns a pending RECV. */
+	struct io_uring_cqe received = *wait_cqe(ring);
+	test(received.res == 12);
+	io_uring_cq_advance(ring, 1);
+	expect_busy_detach(io);
+	expect_busy_detach(io);
+	expect_blocked(io);
+	mm_bio_uring_prepare(owner);
+	test(io_uring_submit(ring) == 1);
+	/* Hold CANCEL outside the ring so the loop cannot deliver it while
+	 * machine_read() is waiting for the original RECV. */
+	struct io_uring_cqe cancelled = *wait_cqe(ring);
+	test(cancelled.res == -ENOENT);
+	io_uring_cq_advance(ring, 1);
+	if (cancel_first) {
+		mm_bio_socket_uring_complete(&cancelled);
+		expect_busy_detach(io);
+	}
+	/* The delivery coroutine runs when machine_read parks. */
+	test(machine_coroutine_create(deliver_recv, &received) >= 0);
+	machine_msg_t *msg = machine_read(io, 5, 1000);
+	test(!machine_timedout());
+	test(msg != NULL && !memcmp(machine_msg_data(msg), "abcde", 5));
+	machine_msg_free(msg);
+	char buf[12];
+	expect_busy_detach(io);
+	test(machine_read_raw(io, buf, sizeof(buf)) == 7 &&
+	     !memcmp(buf, "fghijkl", 7));
+	if (!cancel_first) {
+		expect_busy_detach(io);
+		expect_blocked(io);
+		mm_bio_socket_uring_complete(&cancelled);
+	}
+	test(mm_io_detach(io) == 0);
+	test(io_uring_sq_ready(ring) == 0 && owner->outstanding == 0);
+
+	test(mm_io_attach_uring(io) == 0);
+	expect_blocked(io);
+	test(write(writer, "N", 1) == 1);
+	test(io_uring_submit(ring) == 1);
+	complete_bio(ring, 1);
+	test(machine_read_raw(io, buf, sizeof(buf)) == 1 && buf[0] == 'N');
+	test(mm_io_detach(io) == 0);
+	test(mm_io_close(io) == 0);
+	mm_io_free(io);
+	test(close(writer) == 0);
+}
+
+static void test_close_during_detach(mm_bio_uring_t *owner)
+{
+	int writer;
+	mm_io_t *io = create_pair(&writer);
+	test(mm_io_attach_uring(io) == 0);
+	/* A prepared RECV needs cancellation. Closing during detach must share it. */
+	expect_blocked(io);
+	expect_busy_detach(io);
+	test(mm_io_close(io) == 0);
+	mm_io_free(io);
+	mm_bio_uring_prepare(owner);
+	test(io_uring_submit(owner->ring) == 2);
+	complete_cancel(owner->ring, -ECANCELED, 0, 1);
+	test(close(writer) == 0);
+}
+
+static void test_detach_preserves_error(struct io_uring *ring)
+{
+	int writer;
+	mm_io_t *io = create_pair(&writer);
+	test(mm_io_attach_uring(io) == 0);
+	/* Failure of the linked CLOSE cancels RECV before detach requests
+	 * its own cancellation. That read error belongs to the socket BIO. */
+	struct io_uring_sqe *sqe = io_uring_get_sqe(ring);
+	test(sqe != NULL);
+	io_uring_prep_close(sqe, -1);
+	sqe->flags |= IOSQE_IO_LINK;
+	expect_blocked(io);
+	test(io_uring_submit(ring) == 2);
+	for (int i = 0; i < 2; i++) {
+		struct io_uring_cqe *cqe = wait_cqe(ring);
+		if (cqe->res == -ECANCELED) {
+			expect_busy_detach(io);
+			mm_bio_socket_uring_complete(cqe);
+		} else {
+			test(cqe->res == -EBADF);
+		}
+		io_uring_cqe_seen(ring, cqe);
+	}
+	test(io_uring_submit(ring) == 1);
+	complete_bio(ring, -ENOENT);
+	test(mm_io_detach(io) == 0);
+	char byte;
+	test(machine_read_raw(io, &byte, 1) == -1 &&
+	     machine_errno() == ECANCELED);
+	test(mm_io_close(io) == 0);
+	mm_io_free(io);
+	test(close(writer) == 0);
+}
+
+static void test_detach(void *arg)
+{
+	(void)arg;
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	test_detach_read_wins(owner, 1);
+	test_detach_read_wins(owner, 0);
+	test_close_during_detach(owner);
+	test_detach_preserves_error(owner->ring);
+}
+
 static void test_socket_bio(void *arg)
 {
 	(void)arg;
@@ -303,6 +445,9 @@ void machinarium_test_uring_socket_bio(void)
 {
 	test(machinarium_init() == 0);
 	int64_t id = machine_create("uring", test_socket_bio, NULL);
+	test(id >= 0);
+	test(machine_wait(id) == 0);
+	id = mm_machine_create_uring("detach", test_detach, NULL);
 	test(id >= 0);
 	test(machine_wait(id) == 0);
 	machinarium_free();
