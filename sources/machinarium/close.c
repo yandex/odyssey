@@ -15,11 +15,14 @@
 int mm_io_close(mm_io_t *obj)
 {
 	mm_io_t *io = mm_cast(mm_io_t *, obj);
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	if (io->fd == -1) {
 		mm_errno_set(EBADF);
 		return -1;
 	}
-	if (io->attached) {
+	if (io->attached == MM_IO_ATTACHED_POLL) {
 		mm_io_detach(obj);
 	}
 	/*
@@ -29,6 +32,8 @@ int mm_io_close(mm_io_t *obj)
 	 * guaranteed delivery.
 	 */
 	(void)mm_bio_flush(io->bio);
+	/* Detach the socket transport before the fd can be reused. */
+	mm_bio_free(&io->bio_slots[MM_BIO_SOCKET]);
 	int rc;
 	rc = close(io->fd);
 	if (rc == -1) {

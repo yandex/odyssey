@@ -9,6 +9,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 
+#include <machinarium/build.h>
 #include <machinarium/machinarium.h>
 #include <machinarium/coroutine.h>
 #include <machinarium/scheduler.h>
@@ -71,6 +72,11 @@ static inline int mm_errno_get(void)
 }
 
 void mm_machine_atexit(void (*fun)(void *), void *arg);
+
+#ifdef HAVE_IO_URING
+int64_t mm_machine_create_uring(char *name, machine_coroutine_t function,
+				void *arg);
+#endif
 
 int machine_wait_nb(uint64_t machine_id);
 
