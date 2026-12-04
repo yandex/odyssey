@@ -20,17 +20,15 @@ typedef struct {
 } mm_uring_loop_t;
 
 /* A service fd can be deleted and reused before its poll CQE arrives. */
-typedef struct {
+typedef struct mm_uring_watch {
 	mm_list_t link;
 	mm_fd_t *handle;
+	mm_uring_op_t poll_op;
+	mm_uring_op_t cancel_op;
 	int fd;
 	unsigned outstanding;
 	bool cancelling;
 } mm_uring_watch_t;
-
-/* BIO completions carry aligned pointers. Both service tags identify the
- * watch, but only the poll tag is ever targeted by a cancellation. */
-enum { WATCH_POLL = 1, WATCH_CANCEL = 3 };
 
 mm_bio_uring_t *mm_uring_poll_owner(mm_poll_t *poll)
 {
@@ -93,6 +91,10 @@ static int mm_uring_add(mm_poll_t *poll, mm_fd_t *fd, mm_fd_callback_t on_read,
 	}
 	mm_uring_loop_t *loop = (mm_uring_loop_t *)poll;
 	watch->handle = fd;
+	watch->poll_op =
+		(mm_uring_op_t){ .kind = MM_URING_POLL, .owner.watch = watch };
+	watch->cancel_op = (mm_uring_op_t){ .kind = MM_URING_POLL_CANCEL,
+					    .owner.watch = watch };
 	fd->on_read = on_read;
 	fd->on_read_arg = arg;
 	fd->mask = MM_R;
@@ -148,13 +150,12 @@ static void mm_uring_prepare_watches(mm_uring_loop_t *loop)
 		if (sqe == NULL) {
 			return;
 		}
-		uintptr_t id = (uintptr_t)watch;
 		if (watch->handle) {
 			io_uring_prep_poll_multishot(sqe, watch->fd, POLLIN);
-			io_uring_sqe_set_data64(sqe, id | WATCH_POLL);
+			io_uring_sqe_set_data(sqe, &watch->poll_op);
 		} else {
-			io_uring_prep_cancel(sqe, (void *)(id | WATCH_POLL), 0);
-			io_uring_sqe_set_data64(sqe, id | WATCH_CANCEL);
+			io_uring_prep_cancel(sqe, &watch->poll_op, 0);
+			io_uring_sqe_set_data(sqe, &watch->cancel_op);
 			watch->cancelling = true;
 		}
 		watch->outstanding++;
@@ -163,21 +164,27 @@ static void mm_uring_prepare_watches(mm_uring_loop_t *loop)
 
 static int mm_uring_dispatch(struct io_uring_cqe *cqe)
 {
-	uintptr_t id = io_uring_cqe_get_data64(cqe);
-	if (!(id & WATCH_POLL)) {
+	const mm_uring_op_t *op = io_uring_cqe_get_data(cqe);
+	switch (op->kind) {
+	case MM_URING_RECV:
+	case MM_URING_RECV_CANCEL:
 		mm_bio_socket_uring_complete(cqe);
 		return 0;
+	case MM_URING_POLL:
+	case MM_URING_POLL_CANCEL:
+		break;
+	default:
+		abort();
 	}
-	mm_uring_watch_t *watch = (mm_uring_watch_t *)(id & ~(uintptr_t)3);
+	mm_uring_watch_t *watch = op->owner.watch;
 	if (!(cqe->flags & IORING_CQE_F_MORE)) {
 		watch->outstanding--;
 	}
 	if (!watch->handle) {
 		if (!watch->outstanding) {
 			mm_uring_watch_free(watch);
-		} else if ((id & WATCH_CANCEL) == WATCH_CANCEL &&
-			   cqe->res < 0 && cqe->res != -ENOENT &&
-			   cqe->res != -EALREADY) {
+		} else if (op->kind == MM_URING_POLL_CANCEL && cqe->res < 0 &&
+			   cqe->res != -ENOENT && cqe->res != -EALREADY) {
 			watch->cancelling = false;
 		}
 		return 0;

@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <liburing.h>
 #include <machinarium/memory.h>
+#include <machinarium/uring_loop.h>
 #endif
 
 static ssize_t mm_bio_socket_read(mm_bio_t *bio, void *buf, size_t size)
@@ -150,21 +151,19 @@ const mm_bio_methods_t mm_bio_socket_methods = {
 #ifdef HAVE_IO_URING
 typedef struct mm_bio_recv mm_bio_recv_t;
 
-/* Each prepared SQE holds its own reference until its CQE is dispatched. */
-typedef struct {
-	mm_bio_recv_t *recv;
-} mm_bio_recv_op_t;
-
 struct mm_bio_recv {
 	mm_bio_uring_t *owner;
 	mm_list_t link;
 	mm_list_t socket_link;
-	mm_bio_recv_op_t read_op;
-	mm_bio_recv_op_t cancel_op;
-	mm_bio_recv_op_t *deferred; /* waiting for an SQE on owner->deferred */
+	mm_uring_op_t read_op;
+	mm_uring_op_t cancel_op;
+	mm_uring_op_t *deferred; /* waiting for an SQE on owner->deferred */
 	mm_io_t *io;
 	int fd;
 	enum { CANCEL_NONE, CANCEL_REQUESTED, CANCEL_SUCCEEDED } cancel;
+	/* Each prepared SQE holds a reference until its own CQE is dispatched. */
+	bool read_in_flight;
+	bool cancel_in_flight;
 	bool ready;
 	int result;
 	int offset;
@@ -188,21 +187,22 @@ void mm_bio_uring_prepare(mm_bio_uring_t *owner)
 		}
 		mm_bio_recv_t *recv = mm_container_of(
 			mm_list_pop(&owner->deferred), mm_bio_recv_t, link);
-		mm_bio_recv_op_t *op = recv->deferred;
+		mm_uring_op_t *op = recv->deferred;
 		recv->deferred = NULL;
-		if (op == &recv->read_op) {
+		if (op->kind == MM_URING_RECV) {
 			io_uring_prep_recv(sqe, recv->fd, recv->buf,
 					   sizeof(recv->buf), 0);
+			recv->read_in_flight = true;
 		} else {
 			io_uring_prep_cancel(sqe, &recv->read_op, 0);
+			recv->cancel_in_flight = true;
 		}
 		owner->outstanding++;
-		op->recv = recv;
 		io_uring_sqe_set_data(sqe, op);
 	}
 }
 
-static void mm_bio_recv_queue(mm_bio_recv_t *recv, mm_bio_recv_op_t *op)
+static void mm_bio_recv_queue(mm_bio_recv_t *recv, mm_uring_op_t *op)
 {
 	assert(!recv->deferred);
 	recv->deferred = op;
@@ -222,7 +222,7 @@ static void mm_bio_recv_cancel(mm_bio_recv_t *recv)
 {
 	if (recv->deferred == &recv->read_op) {
 		mm_bio_recv_unqueue(recv);
-	} else if (recv->read_op.recv && recv->cancel == CANCEL_NONE) {
+	} else if (recv->read_in_flight && recv->cancel == CANCEL_NONE) {
 		recv->cancel = CANCEL_REQUESTED;
 		mm_bio_recv_queue(recv, &recv->cancel_op);
 	}
@@ -277,7 +277,7 @@ static ssize_t mm_bio_recv_read(mm_bio_t *bio, void *buf, size_t size)
 		mm_errno_set(io->error);
 		return -1;
 	}
-	if (!recv->read_op.recv && !recv->deferred) {
+	if (!recv->read_in_flight && !recv->deferred) {
 		mm_bio_recv_queue(recv, &recv->read_op);
 	}
 	io->read_ready = 0;
@@ -287,7 +287,7 @@ static ssize_t mm_bio_recv_read(mm_bio_t *bio, void *buf, size_t size)
 
 static bool mm_bio_recv_has_outstanding_ops(const mm_bio_recv_t *recv)
 {
-	return recv->read_op.recv || recv->cancel_op.recv;
+	return recv->read_in_flight || recv->cancel_in_flight;
 }
 
 static void mm_bio_recv_destroy(mm_bio_recv_t *recv)
@@ -312,7 +312,7 @@ static void mm_bio_recv_complete_read(mm_bio_recv_t *recv, int result)
 	recv->ready = !machine_errno_retryable(-result);
 
 	/* The last CQE wakes waiters. Deliver bytes now if CANCEL is pending. */
-	if (result > 0 && recv->io && recv->cancel_op.recv) {
+	if (result > 0 && recv->io && recv->cancel_in_flight) {
 		mm_bio_recv_wakeup(recv->io);
 	}
 }
@@ -321,7 +321,7 @@ static void mm_bio_recv_complete_cancel(mm_bio_recv_t *recv, int result)
 {
 	if (result == 0) {
 		recv->cancel = CANCEL_SUCCEEDED;
-	} else if (recv->read_op.recv && result < 0 && result != -ENOENT &&
+	} else if (recv->read_in_flight && result < 0 && result != -ENOENT &&
 		   result != -EALREADY) {
 		/* The rejected cancel did not wake the original RECV. */
 		mm_bio_recv_queue(recv, &recv->cancel_op);
@@ -330,13 +330,14 @@ static void mm_bio_recv_complete_cancel(mm_bio_recv_t *recv, int result)
 
 void mm_bio_socket_uring_complete(const struct io_uring_cqe *cqe)
 {
-	mm_bio_recv_op_t *op = io_uring_cqe_get_data(cqe);
-	mm_bio_recv_t *recv = op->recv;
+	const mm_uring_op_t *op = io_uring_cqe_get_data(cqe);
+	mm_bio_recv_t *recv = op->owner.recv;
 	recv->owner->outstanding--;
-	op->recv = NULL;
-	if (op == &recv->read_op) {
+	if (op->kind == MM_URING_RECV) {
+		recv->read_in_flight = false;
 		mm_bio_recv_complete_read(recv, cqe->res);
 	} else {
+		recv->cancel_in_flight = false;
 		mm_bio_recv_complete_cancel(recv, cqe->res);
 	}
 	/* A prepared CANCEL still names read_op even after RECV completes. */
@@ -436,6 +437,10 @@ int mm_bio_socket_uring_attach(mm_io_t *io, mm_bio_uring_t *owner)
 	}
 	recv->io = io;
 	recv->owner = owner;
+	recv->read_op =
+		(mm_uring_op_t){ .kind = MM_URING_RECV, .owner.recv = recv };
+	recv->cancel_op = (mm_uring_op_t){ .kind = MM_URING_RECV_CANCEL,
+					   .owner.recv = recv };
 	mm_list_append(&owner->sockets, &recv->socket_link);
 	mm_bio_init(bio, &mm_bio_recv_methods, io, recv);
 	return 0;
