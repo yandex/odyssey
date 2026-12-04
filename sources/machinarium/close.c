@@ -29,6 +29,8 @@ int mm_io_close(mm_io_t *obj)
 	 * guaranteed delivery.
 	 */
 	(void)mm_bio_flush(io->bio);
+	/* Detach the socket transport before the fd can be reused. */
+	mm_bio_free(&io->bio_slots[MM_BIO_SOCKET]);
 	int rc;
 	rc = close(io->fd);
 	if (rc == -1) {
