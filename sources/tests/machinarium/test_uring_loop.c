@@ -20,7 +20,7 @@ static mm_io_t *attach_reader(int fd)
 static void timed_reader(void *arg)
 {
 	mm_io_t *io = arg;
-	test(machine_read(io, 1, 10) == NULL);
+	test(mm_io_read_msg(io, 1, 10) == NULL);
 	test(machine_errno() == ETIMEDOUT);
 }
 
@@ -28,7 +28,7 @@ static void foreign_reader(void *arg)
 {
 	mm_io_t *io = arg;
 	char byte;
-	test(machine_read_raw(io, &byte, 1) == -1);
+	test(mm_io_read(io, &byte, 1) == -1);
 	test(machine_errno() == EXDEV);
 	test(mm_io_wait(io, 0) == MM_COND_WAIT_FAIL);
 	test(machine_errno() == EXDEV);
@@ -73,7 +73,7 @@ static void read_after_timeout(void *arg)
 	test(mm_eventfd_attach(&writer.ready) == 0);
 	test(machine_coroutine_create(send_bytes, &writer) >= 0);
 	for (char expected = 'a'; expected <= 'b'; expected++) {
-		machine_msg_t *msg = machine_read(io, 1, 2000);
+		machine_msg_t *msg = mm_io_read_msg(io, 1, 2000);
 		test(msg != NULL);
 		test(*(char *)machine_msg_data(msg) == expected);
 		machine_msg_free(msg);
@@ -107,7 +107,7 @@ static void buffered_read_owner(void *arg)
 	mm_io_t *io = attach_reader(fd[0]);
 	test(mm_io_buf_enable(io, 0, 8) == 0);
 	test(write(fd[1], "abc", 3) == 3);
-	machine_msg_t *msg = machine_read(io, 1, 2000);
+	machine_msg_t *msg = mm_io_read_msg(io, 1, 2000);
 	test(msg != NULL && *(char *)machine_msg_data(msg) == 'a');
 	machine_msg_free(msg);
 	struct iovec before = mm_io_buf_peek(io);
@@ -129,7 +129,7 @@ static void buffered_read_owner(void *arg)
 	struct iovec after = mm_io_buf_peek(io);
 	test(after.iov_base == before.iov_base && after.iov_len == 2);
 	test(write(fd[1], "d", 1) == 1);
-	msg = machine_read(io, 3, 2000);
+	msg = mm_io_read_msg(io, 3, 2000);
 	test(msg != NULL && memcmp(machine_msg_data(msg), "bcd", 3) == 0);
 	machine_msg_free(msg);
 	test(mm_io_close(io) == 0);
@@ -150,14 +150,14 @@ static void read_deferred(void *arg)
 				pair) == 0);
 		silent[i] = attach_reader(pair[0]);
 		peers[i] = pair[1];
-		test(machine_read_raw(silent[i], &byte, 1) == -1);
+		test(mm_io_read(silent[i], &byte, 1) == -1);
 		test(machine_errno() == EWOULDBLOCK);
 	}
 
 	int *fd = arg;
 	mm_io_t *io = attach_reader(fd[0]);
 	test(mm_io_buf_enable(io, 0, 8) == 0);
-	test(machine_read_raw(io, &byte, 1) == -1);
+	test(mm_io_read(io, &byte, 1) == -1);
 	test(machine_errno() == EWOULDBLOCK);
 	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
 	test(owner != NULL && !mm_list_empty(&owner->deferred));
@@ -165,7 +165,7 @@ static void read_deferred(void *arg)
 	test(mm_io_detach(io) == 0);
 	test(mm_list_empty(&owner->deferred));
 	test(mm_io_attach_uring(io) == 0);
-	test(machine_read_raw(io, &byte, 1) == -1);
+	test(mm_io_read(io, &byte, 1) == -1);
 	test(machine_errno() == EWOULDBLOCK);
 	/* A due timer makes the loop poll with zero timeout before resuming
 	 * this coroutine. Space from the first submit must be used now. */
@@ -173,8 +173,8 @@ static void read_deferred(void *arg)
 	test(mm_list_empty(&owner->deferred));
 	test(write(fd[1], "xy", 2) == 2);
 	/* The loop has not delivered the RECV completion yet. */
-	test(machine_read_pending(io) == 0);
-	machine_msg_t *msg = machine_read(io, 1, 500);
+	test(mm_io_read_pending(io) == 0);
+	machine_msg_t *msg = mm_io_read_msg(io, 1, 500);
 	test(msg != NULL && *(char *)machine_msg_data(msg) == 'x');
 	machine_msg_free(msg);
 	test(mm_io_buf_peek(io).iov_len == 1);
@@ -191,7 +191,7 @@ static void read_deferred(void *arg)
 	/* 'y' is buffered. The deferred RECV must still wake us for 'z'. */
 	test(write(fd[1], "z", 1) == 1);
 	test(mm_io_wait(io, 500) == MM_COND_WAIT_OK);
-	msg = machine_read(io, 2, 500);
+	msg = mm_io_read_msg(io, 2, 500);
 	test(msg != NULL && memcmp(machine_msg_data(msg), "yz", 2) == 0);
 	machine_msg_free(msg);
 	test(mm_io_close(io) == 0);
@@ -220,7 +220,7 @@ static void detach_after_timeout(void *arg)
 {
 	int *fd = arg;
 	mm_io_t *io = attach_reader(fd[0]);
-	/* The helper runs once this reader parks in machine_read(). */
+	/* The helper runs once this reader parks in mm_io_read_msg(). */
 	test(machine_coroutine_create(detach_with_waiter, io) >= 0);
 	timed_reader(io);
 	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
@@ -240,7 +240,7 @@ static void detach_after_timeout(void *arg)
 	test(owner->outstanding == 0 && mm_io_connected(io));
 	char byte;
 	test(write(fd[1], "x", 1) == 1);
-	test(machine_read_raw(io, &byte, 1) == 1 && byte == 'x');
+	test(mm_io_read(io, &byte, 1) == 1 && byte == 'x');
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
 }
@@ -266,7 +266,7 @@ static void reclaim_after_stop(void *arg)
 	test(id >= 0);
 	test(machine_wait_nb(id) == 0);
 	char byte;
-	test(machine_read_raw(socket.io, &byte, 1) == -1);
+	test(mm_io_read(socket.io, &byte, 1) == -1);
 	test(machine_errno() == ECANCELED);
 	test(mm_io_close(socket.io) == 0);
 	mm_io_free(socket.io);

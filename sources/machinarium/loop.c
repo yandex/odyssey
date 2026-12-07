@@ -19,10 +19,10 @@
  */
 #define MM_LOOP_MAX_SLEEP_MS 1000
 
-#if defined(MM_HAVE_EPOLL)
+#if defined(MM_OS_LINUX)
 #include <machinarium/epoll.h>
 #define MM_POLL_IF mm_epoll_if
-#elif defined(MM_HAVE_KQUEUE)
+#elif defined(MM_OS_DARWIN) || defined(MM_OS_BSD)
 #include <machinarium/kqueue.h>
 #define MM_POLL_IF mm_kqueue_if
 #endif

@@ -36,7 +36,7 @@ static mm_io_t *open_pair(struct peer *p, int *writer)
 static void expect_blocked(mm_io_t *io)
 {
 	char byte;
-	test(machine_read_raw(io, &byte, 1) == -1);
+	test(mm_io_read(io, &byte, 1) == -1);
 	test(machine_errno() == EWOULDBLOCK);
 }
 
@@ -93,11 +93,11 @@ static void test_timeout(struct peer *p)
 	test(write(p->writer, "ab", 2) == 2);
 	complete(p, 2);
 	char byte;
-	test(machine_read_pending(p->io) == 2);
-	test(machine_read_raw(p->io, &byte, 1) == 1 && byte == 'a');
-	test(machine_read_pending(p->io) == 1);
-	test(machine_read_raw(p->io, &byte, 1) == 1 && byte == 'b');
-	test(machine_read_pending(p->io) == 0);
+	test(mm_io_read_pending(p->io) == 2);
+	test(mm_io_read(p->io, &byte, 1) == 1 && byte == 'a');
+	test(mm_io_read_pending(p->io) == 1);
+	test(mm_io_read(p->io, &byte, 1) == 1 && byte == 'b');
+	test(mm_io_read_pending(p->io) == 0);
 	test(p->ring.sq.sqe_tail == 1);
 
 	expect_blocked(p->io);
@@ -105,8 +105,8 @@ static void test_timeout(struct peer *p)
 	test(machine_coroutine_create(finish_input, p) >= 0);
 	/* The CQE wakes a live reader even with no socket in the poll loop. */
 	test(mm_cond_wait(&p->io->cond, 2000) == MM_COND_WAIT_OK);
-	test(machine_read_raw(p->io, &byte, 1) == 0);
-	test(machine_read_raw(p->io, &byte, 1) == 0);
+	test(mm_io_read(p->io, &byte, 1) == 0);
+	test(mm_io_read(p->io, &byte, 1) == 0);
 	test(io_uring_sq_ready(&p->ring) == 0);
 	test(mm_io_close(p->io) == 0);
 	mm_io_free(p->io);
@@ -218,8 +218,7 @@ static void test_full_sq(struct peer *p)
 		test(write(writers[i], &sent, 1) == 1);
 		complete(p, 1);
 		char byte;
-		test(machine_read_raw(readers[i], &byte, 1) == 1 &&
-		     byte == sent);
+		test(mm_io_read(readers[i], &byte, 1) == 1 && byte == sent);
 		test(mm_io_close(readers[i]) == 0);
 		mm_io_free(readers[i]);
 		test(close(writers[i]) == 0);
@@ -236,7 +235,7 @@ static void test_recv_error(struct peer *p)
 	test(close(p->writer) == 0);
 	complete(p, -ECONNRESET);
 	char byte;
-	test(machine_read_raw(p->io, &byte, 1) == -1);
+	test(mm_io_read(p->io, &byte, 1) == -1);
 	test(machine_errno() == ECONNRESET);
 	test(io_uring_sq_ready(&p->ring) == 0);
 	test(mm_io_close(p->io) == 0);
@@ -254,8 +253,7 @@ static void test_read_ready(struct peer *p)
 		test(io_uring_submit(&p->ring) == 1);
 		complete(p, sizeof(chunk));
 		test(mm_io_read_ready(p->io));
-		test(machine_read_raw(p->io, chunk, sizeof(chunk)) ==
-		     sizeof(chunk));
+		test(mm_io_read(p->io, chunk, sizeof(chunk)) == sizeof(chunk));
 		test(memcmp(chunk, sent[i], sizeof(chunk)) == 0);
 		/* A readiness-driven reader must be able to arm the next RECV. */
 		test(mm_io_read_ready(p->io));
@@ -280,13 +278,13 @@ static void test_cached_error(struct peer *p, int with_data)
 	if (with_data) {
 		test(write(p->writer, "ab", 2) == 2);
 		complete(p, 2);
-		test(machine_read_raw(p->io, &byte, 1) == 1 && byte == 'a');
-		test(machine_read_raw(p->io, &byte, 1) == 1 && byte == 'b');
+		test(mm_io_read(p->io, &byte, 1) == 1 && byte == 'a');
+		test(mm_io_read(p->io, &byte, 1) == 1 && byte == 'b');
 	} else {
 		test(shutdown(p->writer, SHUT_WR) == 0);
 		complete(p, 0);
 	}
-	test(machine_read_raw(p->io, &byte, 1) == -1);
+	test(mm_io_read(p->io, &byte, 1) == -1);
 	test(machine_errno() == ECONNRESET);
 	test(io_uring_sq_ready(&p->ring) == 0);
 	test(mm_io_close(p->io) == 0);
@@ -325,7 +323,7 @@ static void test_detach_read_wins(mm_bio_uring_t *owner, int cancel_first)
 	mm_bio_uring_prepare(owner);
 	test(io_uring_submit(ring) == 1);
 	/* Hold CANCEL outside the ring so the loop cannot deliver it while
-	 * machine_read() is waiting for the original RECV. */
+	 * mm_io_read_msg() is waiting for the original RECV. */
 	struct io_uring_cqe cancelled = *wait_cqe(ring);
 	test(cancelled.res == -ENOENT);
 	io_uring_cq_advance(ring, 1);
@@ -333,15 +331,15 @@ static void test_detach_read_wins(mm_bio_uring_t *owner, int cancel_first)
 		mm_bio_socket_uring_complete(&cancelled);
 		expect_busy_detach(io);
 	}
-	/* The delivery coroutine runs when machine_read parks. */
+	/* The delivery coroutine runs when mm_io_read_msg parks. */
 	test(machine_coroutine_create(deliver_recv, &received) >= 0);
-	machine_msg_t *msg = machine_read(io, 5, 1000);
+	machine_msg_t *msg = mm_io_read_msg(io, 5, 1000);
 	test(!machine_timedout());
 	test(msg != NULL && !memcmp(machine_msg_data(msg), "abcde", 5));
 	machine_msg_free(msg);
 	char buf[12];
 	expect_busy_detach(io);
-	test(machine_read_raw(io, buf, sizeof(buf)) == 7 &&
+	test(mm_io_read(io, buf, sizeof(buf)) == 7 &&
 	     !memcmp(buf, "fghijkl", 7));
 	if (!cancel_first) {
 		expect_busy_detach(io);
@@ -356,7 +354,7 @@ static void test_detach_read_wins(mm_bio_uring_t *owner, int cancel_first)
 	test(write(writer, "N", 1) == 1);
 	test(io_uring_submit(ring) == 1);
 	complete_bio(ring, 1);
-	test(machine_read_raw(io, buf, sizeof(buf)) == 1 && buf[0] == 'N');
+	test(mm_io_read(io, buf, sizeof(buf)) == 1 && buf[0] == 'N');
 	test(mm_io_detach(io) == 0);
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
@@ -406,8 +404,7 @@ static void test_detach_preserves_error(struct io_uring *ring)
 	complete_bio(ring, -ENOENT);
 	test(mm_io_detach(io) == 0);
 	char byte;
-	test(machine_read_raw(io, &byte, 1) == -1 &&
-	     machine_errno() == ECANCELED);
+	test(mm_io_read(io, &byte, 1) == -1 && machine_errno() == ECANCELED);
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
 	test(close(writer) == 0);
