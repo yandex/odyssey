@@ -105,7 +105,8 @@ struct mm_io {
 	int read_ready;
 };
 
-/* A loop-bound receive and its waiters belong to the same machine. */
+/* The ring owner handles RECV, cancellation and waiters. Upper BIOs can
+ * serve buffered data directly. Callers synchronize handoff after detach. */
 static inline int mm_io_check_owner(mm_io_t *io)
 {
 #ifdef HAVE_IO_URING

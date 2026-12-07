@@ -232,6 +232,9 @@ static void mm_bio_recv_cancel(mm_bio_recv_t *recv)
 
 static int mm_bio_recv_pending(mm_bio_t *bio)
 {
+	if (mm_io_check_owner(bio->io) == -1) {
+		return -1;
+	}
 	mm_bio_recv_t *recv = bio->state;
 	return recv->ready && recv->result > 0 ? recv->result - recv->offset :
 						 0;

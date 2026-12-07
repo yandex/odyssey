@@ -31,7 +31,11 @@ static void foreign_reader(void *arg)
 	test(machine_errno() == EXDEV);
 	test(mm_io_wait(io, 0) == MM_COND_WAIT_FAIL);
 	test(machine_errno() == EXDEV);
+	test(mm_io_detach(io) == -1 && machine_errno() == EXDEV);
 	test(mm_io_close(io) == -1);
+	test(machine_errno() == EXDEV);
+	mm_errno_set(0);
+	mm_io_free(io);
 	test(machine_errno() == EXDEV);
 }
 
@@ -63,7 +67,11 @@ static void read_after_timeout(void *arg)
 	test(machine_join(first) == 0);
 	int64_t foreign = machine_create("foreign", foreign_reader, io);
 	test(foreign >= 0);
-	test(machine_wait_nb(foreign) == 0);
+	/* Keep the owner loop idle so a stray CANCEL stays visible. */
+	test(machine_wait(foreign) == 0);
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	test(owner->outstanding == 1 && mm_list_empty(&owner->deferred));
+	test(mm_list_empty(&io->recv_cond.awaiters));
 
 	/* The second reader parks before the other coroutines get to run.
 	 * An eventfd wakes the writer; its socket write completes the RECV. */
@@ -85,10 +93,8 @@ static void read_after_timeout(void *arg)
 static void foreign_refill(void *arg)
 {
 	mm_io_t *io = arg;
+	test(mm_io_buf_below_pending(io) == -1 && machine_errno() == EXDEV);
 	test(mm_io_buf_try_refill(io) == -1);
-	test(machine_errno() == EXDEV);
-	test(mm_io_buf_peek(io).iov_base == NULL);
-	mm_io_buf_peek_commit(io, 1);
 	test(machine_errno() == EXDEV);
 
 	mm_io_t *local = mm_io_create();
@@ -105,13 +111,6 @@ static void buffered_read_owner(void *arg)
 	int *fd = arg;
 	mm_io_t *io = attach_reader(fd[0]);
 	test(mm_io_buf_enable(io, 0, 8) == 0);
-	test(write(fd[1], "abc", 3) == 3);
-	machine_msg_t *msg = mm_io_read_msg(io, 1, 2000);
-	test(msg != NULL && *(char *)machine_msg_data(msg) == 'a');
-	machine_msg_free(msg);
-	struct iovec before = mm_io_buf_peek(io);
-	test(before.iov_len == 2);
-	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
 	/* A condition with no stable owner cannot receive loop completions. */
 	mm_io_t *unbound = mm_io_create();
 	test(unbound != NULL);
@@ -125,11 +124,14 @@ static void buffered_read_owner(void *arg)
 	test(machine_wait(foreign) == 0);
 	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
 	test(owner->outstanding == 0 && mm_list_empty(&owner->deferred));
-	struct iovec after = mm_io_buf_peek(io);
-	test(after.iov_base == before.iov_base && after.iov_len == 2);
-	test(write(fd[1], "d", 1) == 1);
-	msg = mm_io_read_msg(io, 3, 2000);
-	test(msg != NULL && memcmp(machine_msg_data(msg), "bcd", 3) == 0);
+	test(write(fd[1], "abc", 3) == 3);
+	machine_msg_t *msg = mm_io_read_msg(io, 1, 2000);
+	test(msg != NULL && *(char *)machine_msg_data(msg) == 'a');
+	machine_msg_free(msg);
+	test(mm_io_buf_peek(io).iov_len == 2);
+	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
+	msg = mm_io_read_msg(io, 2, 2000);
+	test(msg != NULL && memcmp(machine_msg_data(msg), "bc", 2) == 0);
 	machine_msg_free(msg);
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
