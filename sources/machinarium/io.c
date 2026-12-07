@@ -229,7 +229,14 @@ int mm_io_buf_disable(mm_io_t *io)
 		return -1;
 	}
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
-	if (mm_io_write_pending(io) > 0 || mm_io_read_pending(io) > 0) {
+	int pending = mm_io_write_pending(io);
+	if (pending == 0) {
+		pending = mm_io_read_pending(io);
+	}
+	if (pending < 0) {
+		return -1;
+	}
+	if (pending > 0) {
 		mm_errno_set(EINPROGRESS);
 		return -1;
 	}
@@ -535,6 +542,10 @@ int mm_io_write_pending(mm_io_t *io)
 
 ssize_t mm_io_read(mm_io_t *io, void *buf, size_t size)
 {
+	/* A buffered BIO can consume a prefix before reaching the socket. */
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	return mm_bio_read(io->bio, buf, size);
 }
 

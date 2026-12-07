@@ -105,8 +105,8 @@ struct mm_io {
 	int read_ready;
 };
 
-/* The ring owner handles RECV, cancellation and waiters. Upper BIOs can
- * serve buffered data directly. Callers synchronize handoff after detach. */
+/* Reads, cancellation and waits on a loop-bound socket belong to the ring
+ * owner. Callers synchronize handoff after detach. */
 static inline int mm_io_check_owner(mm_io_t *io)
 {
 #ifdef HAVE_IO_URING

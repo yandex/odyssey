@@ -93,6 +93,7 @@ static void read_after_timeout(void *arg)
 static void foreign_refill(void *arg)
 {
 	mm_io_t *io = arg;
+	test(mm_io_buf_disable(io) == -1 && machine_errno() == EXDEV);
 	test(mm_io_buf_below_pending(io) == -1 && machine_errno() == EXDEV);
 	test(mm_io_buf_try_refill(io) == -1);
 	test(machine_errno() == EXDEV);
@@ -104,6 +105,11 @@ static void foreign_refill(void *arg)
 	test(machine_errno() == EXDEV && !io->cond.propagate);
 	mm_io_remove_peer(local, io);
 	mm_io_free(local);
+}
+
+static void foreign_read_msg(void *arg)
+{
+	test(mm_io_read_msg(arg, 3, 2000) == NULL && machine_errno() == EXDEV);
 }
 
 static void buffered_read_owner(void *arg)
@@ -122,6 +128,7 @@ static void buffered_read_owner(void *arg)
 	test(foreign >= 0);
 	/* Keep this ring idle during the foreign probe. */
 	test(machine_wait(foreign) == 0);
+	test(io->bio == &io->bio_slots[MM_BIO_BUF]);
 	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
 	test(owner->outstanding == 0 && mm_list_empty(&owner->deferred));
 	test(write(fd[1], "abc", 3) == 3);
@@ -129,10 +136,15 @@ static void buffered_read_owner(void *arg)
 	test(msg != NULL && *(char *)machine_msg_data(msg) == 'a');
 	machine_msg_free(msg);
 	test(mm_io_buf_peek(io).iov_len == 2);
+	/* B asks for one byte more than the buffered "bc". */
+	foreign = machine_create("foreign read", foreign_read_msg, io);
+	test(foreign >= 0 && machine_wait(foreign) == 0);
+	test(mm_io_buf_peek(io).iov_len == 2);
 	test(mm_io_detach(io) == -1 && machine_errno() == EBUSY);
 	msg = mm_io_read_msg(io, 2, 2000);
 	test(msg != NULL && memcmp(machine_msg_data(msg), "bc", 2) == 0);
 	machine_msg_free(msg);
+	test(mm_io_buf_disable(io) == 0);
 	test(mm_io_close(io) == 0);
 	mm_io_free(io);
 }
