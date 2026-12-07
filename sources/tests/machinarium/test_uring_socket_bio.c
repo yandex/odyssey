@@ -203,12 +203,17 @@ static void test_full_sq(struct peer *p)
 	mm_io_free(completed);
 	complete(p, 1);
 	test(close(writer) == 0);
+	/* This CANCEL must wait for SQ space while its peer stays silent. */
+	test(mm_io_close(readers[0]) == 0);
+	mm_io_free(readers[0]);
 	test(io_uring_submit(&p->ring) == RING_SIZE);
 	test(io_uring_cq_ready(&p->ring) == 0);
-	/* SQ space alone allows the ninth RECV to be prepared and submitted. */
+	/* Prepare the ninth RECV and the first reader's CANCEL together. */
 	mm_bio_uring_prepare(&p->owner);
-	test(io_uring_submit(&p->ring) == 1);
-	for (int i = 0; i <= RING_SIZE; i++) {
+	test(io_uring_submit(&p->ring) == 2);
+	complete_cancel(&p->ring, -ECANCELED, 0, 0);
+	test(close(writers[0]) == 0);
+	for (int i = 1; i <= RING_SIZE; i++) {
 		char sent = 'a' + i;
 		test(write(writers[i], &sent, 1) == 1);
 		complete(p, 1);
