@@ -13,14 +13,15 @@
 #include <assert.h>
 #include <stdint.h>
 
-/* Native poll backend. */
 #if defined(__linux__)
-#define MM_HAVE_EPOLL 1
-#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
-	defined(__OpenBSD__) || defined(__DragonFly__)
-#define MM_HAVE_KQUEUE 1
+#define MM_OS_LINUX 1
+#elif defined(__APPLE__)
+#define MM_OS_DARWIN 1
+#elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+	defined(__DragonFly__)
+#define MM_OS_BSD 1
 #else
-#error "machinarium: unsupported platform, no poll backend available"
+#error "machinarium: unsupported target OS"
 #endif
 
 /*
