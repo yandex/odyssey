@@ -153,7 +153,7 @@ typedef struct mm_bio_recv mm_bio_recv_t;
 
 typedef struct {
 	mm_uring_op_t op;
-	mm_list_t link; /* on owner->deferred until an SQE is available */
+	mm_list_t link; /* on owner->deferred until the loop prepares its SQE */
 	enum { OP_IDLE, OP_DEFERRED, OP_IN_FLIGHT } state;
 } mm_bio_request_t;
 
@@ -210,7 +210,6 @@ static void mm_bio_request_queue(mm_bio_request_t *req)
 	mm_bio_uring_t *owner = req->op.owner.recv->owner;
 	req->state = OP_DEFERRED;
 	mm_list_append(&owner->deferred, &req->link);
-	mm_bio_uring_prepare(owner);
 }
 
 static void mm_bio_request_unqueue(mm_bio_request_t *req)

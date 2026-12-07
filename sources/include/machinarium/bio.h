@@ -58,9 +58,8 @@ typedef struct {
 	mm_list_t sockets;
 	unsigned outstanding; /* prepared SQEs whose CQEs still own references */
 } mm_bio_uring_t;
-/* One owner per ring. After a submit frees SQ space, prepare deferred
- * requests and submit that batch before waiting for CQEs. Dispatch both
- * RECV and CANCEL completions on this machine, including after close. */
+/* BIO calls only enqueue requests. The owning loop prepares SQEs before
+ * each submit and dispatches their completions, including after close. */
 void mm_bio_uring_init(mm_bio_uring_t *, struct io_uring *);
 void mm_bio_uring_prepare(mm_bio_uring_t *);
 void mm_bio_uring_shutdown(mm_bio_uring_t *);
