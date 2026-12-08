@@ -1,9 +1,9 @@
 name: pg_regress tests
 on:
   push:
-    branches: [ master, 'REL_*', 'rel_*' ]
+    branches: [ master, 'REL_*' ]
   pull_request:
-    branches: [ master, 'rel_*' ]
+    branches: [ master, 'REL_*' ]
     paths:
       - ".github/actions/test-logs/**"
       - ".github/workflows/pg_regress.yml"

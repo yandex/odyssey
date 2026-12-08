@@ -5,13 +5,12 @@ on:
     branches:
       - master
       - 'REL_*'
-      - 'rel_*'
     paths-ignore:
       - "sources/machinarium/gdb/**"
   pull_request:
     branches:
       - master
-      - 'rel_*'
+      - 'REL_*'
     paths-ignore:
       - "sources/machinarium/gdb/**"
 
