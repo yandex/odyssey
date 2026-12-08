@@ -3935,17 +3935,14 @@ void od_frontend(void *arg)
 				  "host based authentication rejected");
 	}
 
-	uint64_t used_memory = 0;
 	od_rule_storage_type_t storage_type =
 		client->route->rule->storage->storage_type;
 	if (storage_type == OD_RULE_STORAGE_REMOTE &&
-	    od_global_is_in_soft_oom(global, &used_memory)) {
+	    od_global_is_in_soft_oom(global)) {
 		od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
 				  "soft out of memory");
 		od_error(&instance->logger, client, NULL,
-			 "drop connection due to soft oom (usage is %" PRIu64
-			 " KB)",
-			 used_memory / 1024);
+			 "drop connection due to soft oom");
 		rc = NOT_OK_RESPONSE;
 	}
 

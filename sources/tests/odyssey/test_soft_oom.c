@@ -115,6 +115,165 @@ static void test_large_values(void)
 	check(meminfo, 501207326451712LL, 791475129063424LL);
 }
 
+static void psi_check(char *buf, double expected_full_avg10)
+{
+	double full_avg10 = -1;
+
+	od_soft_oom_get_psi_memory_pressure_from_buffer(buf, &full_avg10);
+
+	test(full_avg10 == expected_full_avg10);
+}
+
+static void test_psi_usual(void)
+{
+	char psi[] = "some avg10=0.22 avg60=0.17 avg300=1.11 total=58761459\n"
+		     "full avg10=0.00 avg60=0.03 avg300=0.05 total=58464525\n";
+
+	psi_check(psi, 0.0);
+}
+
+static void test_psi_pressure(void)
+{
+	char psi[] =
+		"some avg10=45.31 avg60=20.17 avg300=1.11 total=58761459\n"
+		"full avg10=33.27 avg60=10.03 avg300=0.05 total=58464525\n";
+
+	psi_check(psi, 33.27);
+}
+
+static void test_psi_missing_full_line(void)
+{
+	char psi[] =
+		"some avg10=45.31 avg60=20.17 avg300=1.11 total=58761459\n";
+
+	psi_check(psi, 0.0);
+}
+
+static void test_psi_empty(void)
+{
+	char psi[] = "";
+
+	psi_check(psi, 0.0);
+}
+
+static void test_psi_no_trailing_newline(void)
+{
+	char psi[] = "some avg10=1.00 avg60=0.00 avg300=0.00 total=1\n"
+		     "full avg10=12.5 avg60=0.00 avg300=0.00 total=2";
+
+	psi_check(psi, 12.5);
+}
+
+static void test_pgscan_usual(void)
+{
+	char vmstat[] = "nr_free_pages 2929244\n"
+			"pgscan_kswapd 123456\n"
+			"pgscan_direct 789\n"
+			"pgscan_khugepaged 12\n"
+			"pgsteal_kswapd 100000\n"
+			"pgsteal_direct 500\n";
+
+	uint64_t pgscan = 0;
+
+	od_soft_oom_get_pgscan_from_buffer(vmstat, &pgscan);
+
+	test(pgscan == 123456 + 789 + 12);
+}
+
+static void test_pgscan_empty(void)
+{
+	char vmstat[] = "";
+
+	uint64_t pgscan = 777;
+
+	od_soft_oom_get_pgscan_from_buffer(vmstat, &pgscan);
+
+	test(pgscan == 0);
+}
+
+static void test_pgscan_no_trailing_newline(void)
+{
+	char vmstat[] = "pgscan_kswapd 42";
+
+	uint64_t pgscan = 0;
+
+	od_soft_oom_get_pgscan_from_buffer(vmstat, &pgscan);
+
+	test(pgscan == 42);
+}
+
+static void io_check(char *buf, double expected_full_avg10)
+{
+	double full_avg10 = -1;
+
+	od_soft_oom_get_io_pressure_from_buffer(buf, &full_avg10);
+
+	test(full_avg10 == expected_full_avg10);
+}
+
+static void test_io_usual(void)
+{
+	char psi[] = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+		     "full avg10=57.85 avg60=30.11 avg300=10.05 total=12345\n";
+
+	io_check(psi, 57.85);
+}
+
+static void test_io_missing_full_line(void)
+{
+	char psi[] = "some avg10=9.99 avg60=0.00 avg300=0.00 total=0\n";
+
+	io_check(psi, 0.0);
+}
+
+static void test_io_empty(void)
+{
+	char psi[] = "";
+
+	io_check(psi, 0.0);
+}
+
+static void stat_check(char *buf, uint64_t expected_cpu_time)
+{
+	uint64_t cpu_time = 777;
+
+	od_soft_oom_get_cpu_time_from_stat_buffer(buf, &cpu_time);
+
+	test(cpu_time == expected_cpu_time);
+}
+
+static void test_stat_usual(void)
+{
+	/* pid (comm) state ppid pgrp session tty_nr tpgid flags minflt
+	 * cminflt majflt cmajflt utime stime ... */
+	char stat[] = "58 (kswapd0) S 2 0 0 0 -1 69238880 0 0 0 0 "
+		      "12345 678 0 0 25 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+
+	stat_check(stat, 12345 + 678);
+}
+
+static void test_stat_comm_with_spaces(void)
+{
+	char stat[] = "91 (kswap d 1) S 2 0 0 0 -1 69238880 0 0 0 0 "
+		      "10 20 0 0 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+
+	stat_check(stat, 30);
+}
+
+static void test_stat_empty(void)
+{
+	char stat[] = "";
+
+	stat_check(stat, 0);
+}
+
+static void test_stat_garbage(void)
+{
+	char stat[] = "garbage data here\n";
+
+	stat_check(stat, 0);
+}
+
 void odyssey_test_soft_oom(void)
 {
 	test_usual();
@@ -122,4 +281,19 @@ void odyssey_test_soft_oom(void)
 	test_available_more_total();
 	test_empty();
 	test_large_values();
+	test_psi_usual();
+	test_psi_pressure();
+	test_psi_missing_full_line();
+	test_psi_empty();
+	test_psi_no_trailing_newline();
+	test_pgscan_usual();
+	test_pgscan_empty();
+	test_pgscan_no_trailing_newline();
+	test_io_usual();
+	test_io_missing_full_line();
+	test_io_empty();
+	test_stat_usual();
+	test_stat_comm_with_spaces();
+	test_stat_empty();
+	test_stat_garbage();
 }

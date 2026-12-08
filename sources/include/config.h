@@ -60,13 +60,55 @@ struct od_config_soft_oom_drop {
 	int client_max_count;
 };
 
-struct od_config_soft_oom {
+struct od_config_soft_oom_psi {
 	int enabled;
+	/* threshold for "full avg10" from /proc/pressure/memory, percent */
+	int threshold_percent;
+};
+
+struct od_config_soft_oom_io {
+	int enabled;
+	/* threshold for "full avg10" from /proc/pressure/io, percent */
+	int threshold_percent;
+};
+
+struct od_config_soft_oom_reclaim {
+	int enabled;
+	/* fire while pgscan counter grows within this window, milliseconds */
+	int64_t window_ms;
+};
+
+struct od_config_soft_oom_kswapd {
+	int enabled;
+	/* average kswapd cpu usage threshold, percent */
+	int threshold_percent;
+	/* averaging window in milliseconds */
+	int64_t window_ms;
+};
+
+struct od_config_soft_oom {
 	uint64_t limit_bytes;
 	char process[256];
 	int check_interval_ms;
 	od_config_soft_oom_drop_t drop;
+	od_config_soft_oom_psi_t psi;
+	od_config_soft_oom_io_t io;
+	od_config_soft_oom_reclaim_t reclaim;
+	od_config_soft_oom_kswapd_t kswapd;
+	/*
+	 * 0 - soft oom is active when any enabled criterion fires (OR),
+	 * 1 - soft oom is active when all enabled criteria fire (AND)
+	 */
+	int require_all;
 };
+
+static inline int
+od_config_soft_oom_is_enabled(const od_config_soft_oom_t *soft_oom)
+{
+	return soft_oom->limit_bytes > 0 || soft_oom->psi.enabled ||
+	       soft_oom->io.enabled || soft_oom->reclaim.enabled ||
+	       soft_oom->kswapd.enabled;
+}
 
 typedef enum {
 	OD_CONFIG_QUERY_PARSING_MODE_DISABLED,

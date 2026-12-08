@@ -122,6 +122,16 @@ void od_config_init(od_config_t *config)
 	config->soft_oom.drop.process_signal = SIGTERM;
 	config->soft_oom.drop.client_percent = 10;
 	config->soft_oom.drop.client_max_count = 10;
+	config->soft_oom.psi.enabled = 0;
+	config->soft_oom.psi.threshold_percent = 0;
+	config->soft_oom.io.enabled = 0;
+	config->soft_oom.io.threshold_percent = 0;
+	config->soft_oom.reclaim.enabled = 0;
+	config->soft_oom.reclaim.window_ms = 0;
+	config->soft_oom.kswapd.enabled = 0;
+	config->soft_oom.kswapd.threshold_percent = 0;
+	config->soft_oom.kswapd.window_ms = 15 * 1000;
+	config->soft_oom.require_all = 0;
 
 	memset(&config->query_parsing, 0, sizeof(config->query_parsing));
 	config->query_parsing.mem_limit_bytes = 5 * 1024 * 1024;
@@ -1003,13 +1013,20 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 		       config->conn_drop_options.interval_ms);
 	}
 
-	if (config->soft_oom.enabled) {
-		od_log(logger, NULL, NULL,
-		       "soft_oom: check '%s' every %dms with limit %" PRIu64
-		       " bytes",
-		       config->soft_oom.process,
-		       config->soft_oom.check_interval_ms,
-		       config->soft_oom.limit_bytes);
+	if (od_config_soft_oom_is_enabled(&config->soft_oom)) {
+		if (config->soft_oom.limit_bytes > 0) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom: check '%s' every %dms with limit %" PRIu64
+			       " bytes",
+			       config->soft_oom.process,
+			       config->soft_oom.check_interval_ms,
+			       config->soft_oom.limit_bytes);
+		} else {
+			od_log(logger, NULL, NULL,
+			       "soft_oom: check '%s' every %dms, no memory limit",
+			       config->soft_oom.process,
+			       config->soft_oom.check_interval_ms);
+		}
 		if (config->soft_oom.drop.process_enabled) {
 			od_log(logger, NULL, NULL,
 			       "soft_oom process drop: signal %d, max_rate %d",
@@ -1021,6 +1038,31 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 			       "soft oom client drop: percent %d, max_count %d",
 			       config->soft_oom.drop.client_percent,
 			       config->soft_oom.drop.client_max_count);
+		}
+		if (config->soft_oom.psi.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom psi: threshold %d%% of 'full avg10'",
+			       config->soft_oom.psi.threshold_percent);
+		}
+		if (config->soft_oom.io.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom io: threshold %d%% of 'full avg10'",
+			       config->soft_oom.io.threshold_percent);
+		}
+		if (config->soft_oom.reclaim.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom reclaim: pgscan window %dms",
+			       (int)config->soft_oom.reclaim.window_ms);
+		}
+		if (config->soft_oom.kswapd.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom kswapd: threshold %d%%, window %dms",
+			       config->soft_oom.kswapd.threshold_percent,
+			       (int)config->soft_oom.kswapd.window_ms);
+		}
+		if (config->soft_oom.require_all) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom mode: all criteria are required");
 		}
 	} else {
 		od_log(logger, NULL, NULL, "soft_oom:         DISABLED");
