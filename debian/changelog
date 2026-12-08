@@ -1,3 +1,9 @@
+odyssey (1.5.5-1) unstable; urgency=medium
+
+  * fix startup packet forwarding for replication proxy connections
+
+ -- Yandex Database Team <mdb-admin@yandex-team.ru>  Tue, 08 Dec 2026 21:40:12 +0500
+
 odyssey (1.5.4-1) unstable; urgency=medium
 
   * proxy physical and logical replication connections directly to PostgreSQL
