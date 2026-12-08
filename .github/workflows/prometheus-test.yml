@@ -1,9 +1,9 @@
 name: Build with prometheus
 on:
   push:
-    branches: [ master, 'REL_*' ]
+    branches: [ master, 'REL_*', 'rel_*' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'rel_*' ]
     paths:
       - ".github/actions/test-logs/**"
       - ".github/workflows/prometheus-test.yml"

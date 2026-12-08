@@ -1,11 +1,11 @@
 name: Format
 on:
   push:
-    branches: [ master, 'REL_*' ]
+    branches: [ master, 'REL_*', 'rel_*' ]
     paths-ignore:
       - "sources/machinarium/gdb/**"
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'rel_*' ]
     paths-ignore:
       - "sources/machinarium/gdb/**"
 concurrency:

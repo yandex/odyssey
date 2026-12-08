@@ -1,9 +1,9 @@
 name: Check prometheus exporter work
 on:
   push:
-    branches: [ master, 'REL_*' ]
+    branches: [ master, 'REL_*', 'rel_*' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'rel_*' ]
     paths:
       - ".github/actions/test-logs/**"
       - ".github/workflows/prom-exporter-test.yml"
