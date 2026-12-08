@@ -2299,7 +2299,8 @@ od_frontend_replication_proxy_attach(od_client_t *client, char *context,
 	/* forward the original client startup packet to the server as is */
 	machine_msg_t *raw = client->startup_raw;
 	od_assert(raw != NULL);
-	size_t size = machine_msg_size(raw) - 1 /* extra 0-terminator */;
+	/* REL_1_5 does not append an internal NUL to startup_raw. */
+	size_t size = machine_msg_size(raw);
 	size_t written = 0;
 	rc = od_io_write_raw(&server->io, machine_msg_data(raw), size, &written,
 			     1000, 0);
