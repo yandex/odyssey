@@ -5,10 +5,24 @@
  * cooperative multitasking engine.
  */
 
+#include <errno.h>
+
 #include <machinarium/machinarium.h>
 #include <machinarium/mm.h>
 #include <machinarium/io_method.h>
 #include <machinarium/tls.h>
+
+#if defined(MM_OS_LINUX)
+#include <machinarium/epoll.h>
+#define MM_DEFAULT_POLL_IF mm_epoll_if
+#elif defined(MM_OS_DARWIN) || defined(MM_OS_BSD)
+#include <machinarium/kqueue.h>
+#define MM_DEFAULT_POLL_IF mm_kqueue_if
+#endif
+
+#ifdef HAVE_IO_URING
+#include <machinarium/uring_loop.h>
+#endif
 
 static int machinarium_stack_size = 0;
 static int machinarium_system_stack_size = 0;
@@ -98,6 +112,16 @@ MACHINE_API int machinarium_init(void)
 	machinarium.config.system_stack_size = machinarium_system_stack_size;
 	machinarium.config.pool_size = machinarium_pool_size;
 	machinarium.config.io_method = machinarium_io_method;
+	machinarium.config.poll_if = &MM_DEFAULT_POLL_IF;
+#ifdef HAVE_IO_URING
+	if (strcmp(machinarium_io_method, mm_uring_if.name) == 0) {
+		machinarium.config.poll_if = &mm_uring_if;
+	}
+#endif
+	if (machinarium.config.poll_if->create == NULL) {
+		errno = ENOSYS;
+		return -1;
+	}
 	machinarium.config.coroutine_cache_size =
 		machinarium_coroutine_cache_size;
 	machinarium.config.msg_cache_gc_size = machinarium_msg_cache_gc_size;

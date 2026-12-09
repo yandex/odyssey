@@ -583,7 +583,8 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	rc = machinarium_init();
 	if (rc == -1) {
 		od_error(&instance->logger, NULL, NULL,
-			 "failed to init machinarium");
+			 "failed to init machinarium with io_method '%s'",
+			 instance->config.io_method);
 		goto error;
 	}
 

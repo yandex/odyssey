@@ -176,7 +176,7 @@ static int64_t machine_create_impl(int64_t forced_id, char *name,
 
 	mm_scheduler_init(&machine->scheduler);
 	int rc;
-	rc = mm_loop_init(&machine->loop);
+	rc = mm_loop_init(&machine->loop, machinarium.config.poll_if);
 	if (rc < 0) {
 		mm_scheduler_free(&machine->scheduler);
 		mm_free(machine);

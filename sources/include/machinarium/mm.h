@@ -18,6 +18,7 @@ struct mm_config {
 	int system_stack_size;
 	int pool_size;
 	const char *io_method;
+	mm_pollif_t *poll_if;
 	int coroutine_cache_size;
 	int msg_cache_gc_size;
 	int msg_cache_gc_count;
