@@ -12,6 +12,7 @@
 #include <machinarium/io.h>
 #include <machinarium/bio.h>
 #include <machinarium/machine.h>
+#include <machinarium/mm.h>
 #include <machinarium/tls.h>
 #include <machinarium/socket.h>
 
@@ -266,8 +267,13 @@ mm_io_t *mm_io_create(void)
 	io->fd = -1;
 	mm_cond_init(&io->cond);
 	mm_tls_init(io);
-	mm_bio_init(&io->bio_slots[MM_BIO_SOCKET], &mm_bio_socket_methods, io,
-		    NULL);
+	const mm_bio_methods_t *methods = &mm_bio_socket_methods;
+#ifdef HAVE_IO_URING
+	if (strcmp(machinarium.config.io_method, "io_uring") == 0) {
+		methods = &mm_bio_socket_uring_methods;
+	}
+#endif
+	mm_bio_init(&io->bio_slots[MM_BIO_SOCKET], methods, io, NULL);
 	io->bio = &io->bio_slots[MM_BIO_SOCKET];
 	return io;
 }

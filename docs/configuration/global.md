@@ -417,9 +417,9 @@ your server experience a big number of connecting clients.
 *string*
 
 Defaults to `"epoll"` on Linux and `"kqueue"` on supported BSD systems and macOS.
-Linux builds with `BUILD_IO_URING=ON` also accept `"io_uring"`. Odyssey passes
-the configured method to Machinarium at startup. The transport still uses the
-platform default.
+On Linux builds with `BUILD_IO_URING=ON`, selecting `"io_uring"` installs a
+placeholder socket BIO. Socket reads and writes return `ENOSYS`, so Odyssey
+cannot serve client traffic with this setting yet.
 
 `io_method "io_uring"`
 
