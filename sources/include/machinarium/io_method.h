@@ -11,9 +11,9 @@
 #include <machinarium/build.h>
 #include <machinarium/port.h>
 
-#if defined(MM_HAVE_EPOLL)
+#if defined(MM_OS_LINUX)
 #define MM_DEFAULT_IO_METHOD "epoll"
-#elif defined(MM_HAVE_KQUEUE)
+#elif defined(MM_OS_DARWIN) || defined(MM_OS_BSD)
 #define MM_DEFAULT_IO_METHOD "kqueue"
 #endif
 

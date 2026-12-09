@@ -112,54 +112,6 @@ MACHINE_API int machine_tls_set_verify(machine_tls_t *obj, char *mode)
 	return 0;
 }
 
-MACHINE_API int machine_tls_set_server(machine_tls_t *obj, char *name)
-{
-	mm_tls_t *tls = mm_cast(mm_tls_t *, obj);
-	mm_errno_set(0);
-	char *string = mm_strdup(name);
-	if (string == NULL) {
-		mm_errno_set(ENOMEM);
-		return -1;
-	}
-	if (tls->server) {
-		mm_free(tls->server);
-	}
-	tls->server = string;
-	return 0;
-}
-
-MACHINE_API int machine_tls_set_protocols(machine_tls_t *obj, char *protocols)
-{
-	mm_tls_t *tls = mm_cast(mm_tls_t *, obj);
-	mm_errno_set(0);
-	char *string = mm_strdup(protocols);
-	if (string == NULL) {
-		mm_errno_set(ENOMEM);
-		return -1;
-	}
-	if (tls->protocols) {
-		mm_free(tls->protocols);
-	}
-	tls->protocols = string;
-	return 0;
-}
-
-MACHINE_API int machine_tls_set_ca_path(machine_tls_t *obj, char *path)
-{
-	mm_tls_t *tls = mm_cast(mm_tls_t *, obj);
-	mm_errno_set(0);
-	char *string = mm_strdup(path);
-	if (string == NULL) {
-		mm_errno_set(ENOMEM);
-		return -1;
-	}
-	if (tls->ca_path) {
-		mm_free(tls->ca_path);
-	}
-	tls->ca_path = string;
-	return 0;
-}
-
 MACHINE_API int machine_tls_set_ca_file(machine_tls_t *obj, char *path)
 {
 	mm_tls_t *tls = mm_cast(mm_tls_t *, obj);
@@ -548,6 +500,116 @@ ssize_t mm_io_read(mm_io_t *io, void *buf, size_t size)
 int mm_io_read_pending(mm_io_t *io)
 {
 	return mm_bio_read_pending(io->bio);
+}
+
+static inline int read_msg_to(mm_io_t *io, machine_msg_t *msg, size_t size,
+			      uint32_t time_ms)
+{
+	mm_errno_set(0);
+
+	if (!io->attached) {
+		mm_errno_set(ENOTCONN);
+		return -1;
+	}
+
+	int rc;
+	int offset = machine_msg_size(msg);
+	rc = machine_msg_write(msg, NULL, size);
+	if (rc == -1) {
+		return -1;
+	}
+
+	char *dest = (char *)machine_msg_data(msg) + offset;
+	size_t total = 0;
+	while (total != size) {
+		int rc = mm_io_read(io, dest + total, size - total);
+		if (rc > 0) {
+			total += rc;
+			continue;
+		}
+
+		/* error or eof */
+		if (rc == -1) {
+			int errno_ = machine_errno();
+			if (machine_errno_retryable(errno_)) {
+				rc = mm_io_wait(io, time_ms);
+				if (rc == -1) {
+					return -1;
+				}
+				continue;
+			}
+		}
+
+		return -1;
+	}
+
+	return 0;
+}
+
+machine_msg_t *mm_io_read_msg(mm_io_t *io, size_t size, uint32_t time_ms)
+{
+	mm_errno_set(0);
+	machine_msg_t *msg = machine_msg_create(0);
+	if (msg == NULL) {
+		return NULL;
+	}
+	int rc = read_msg_to(io, msg, size, time_ms);
+	if (rc == -1) {
+		machine_msg_free(msg);
+		return NULL;
+	}
+	return msg;
+}
+
+int mm_io_write_msg_no_free(mm_io_t *io, machine_msg_t *msg, uint32_t time_ms)
+{
+	mm_errno_set(0);
+
+	if (!io->attached) {
+		mm_errno_set(ENOTCONN);
+		goto error;
+	}
+
+	int total = 0;
+	char *src = machine_msg_data(msg);
+	int size = machine_msg_size(msg);
+	while (total != size) {
+		/* when using compression, some data may be processed
+		 * despite the non-positive return code */
+		size_t processed = 0;
+		int rc = mm_io_write(io, src + total, size - total, &processed);
+		total += processed;
+
+		if (rc > 0) {
+			total += rc;
+			continue;
+		}
+
+		/* error or eof */
+		if (rc == -1) {
+			int errno_ = machine_errno();
+			if (machine_errno_retryable(errno_)) {
+				rc = mm_io_wait(io, time_ms);
+				if (rc == -1) {
+					goto error;
+				}
+				continue;
+			}
+		}
+
+		goto error;
+	}
+
+	return 0;
+error:
+	return -1;
+}
+
+int mm_io_write_msg(mm_io_t *io, machine_msg_t *msg, uint32_t time_ms)
+{
+	int rc = mm_io_write_msg_no_free(io, msg, time_ms);
+	machine_msg_free(msg);
+	return rc;
 }
 
 static inline int format_inet_socket_addr(struct sockaddr *sa, socklen_t sa_len,
