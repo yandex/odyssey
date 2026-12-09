@@ -30,12 +30,22 @@ RUN dpkg-reconfigure --frontend noninteractive tzdata
 # RUN git clone --depth 1 --branch v1.72.0 https://github.com/aws/aws-lc.git
 # RUN cd aws-lc && cmake -B build -DBUILD_TESTING=OFF -DDISABLE_GO=ON -DCMAKE_BUILD_TYPE=release && make -C build -j$(nproc)
 
+# build static OpenSSL 3.5.10
+RUN cd /tmp && \
+    wget -q https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz && \
+    tar -xzf openssl-3.5.10.tar.gz && cd openssl-3.5.10 && \
+    ./config no-shared no-tests --prefix=/opt/openssl-3.5.10 --libdir=lib && \
+    make -j$(nproc) && make install_sw && \
+    rm -rf /tmp/openssl-3.5.10 /tmp/openssl-3.5.10.tar.gz
+
 FROM builder-env
 
 COPY . /odyssey
 WORKDIR /odyssey
 
 # RUN OPENSSL_LIBRARIES='/aws-lc/build/ssl/libssl.a;/aws-lc/build/crypto/libcrypto.a' OPENSSL_INCLUDE_DIR=/aws-lc/include BUILD_TYPE=build_relwithdbginfo dpkg-buildpackage -us -uc
-RUN BUILD_TYPE=build_relwithdbginfo dpkg-buildpackage -us -uc
+RUN OPENSSL_LIBRARIES='/opt/openssl-3.5.10/lib/libssl.a;/opt/openssl-3.5.10/lib/libcrypto.a' \
+    OPENSSL_INCLUDE_DIR=/opt/openssl-3.5.10/include \
+    BUILD_TYPE=build_relwithdbginfo dpkg-buildpackage -us -uc
 
 RUN /odyssey/docker/dpkg/copy-package-files.sh
