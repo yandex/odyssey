@@ -56,9 +56,9 @@ typedef struct {
 	struct io_uring *ring;
 	mm_list_t deferred;
 } mm_bio_uring_t;
-/* One owner per ring. After a submit frees SQ space, prepare deferred
- * requests and submit that batch before waiting for CQEs. Dispatch both
- * RECV and CANCEL completions on this machine, including after close. */
+/* BIO calls enqueue requests. The ring owner calls prepare before submit,
+ * retries deferred requests as SQ space opens, and dispatches RECV and
+ * CANCEL completions even after the socket BIO has been freed. */
 void mm_bio_uring_init(mm_bio_uring_t *, struct io_uring *);
 void mm_bio_uring_prepare(mm_bio_uring_t *);
 int mm_bio_socket_uring_attach(mm_io_t *, mm_bio_uring_t *);
