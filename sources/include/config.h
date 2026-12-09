@@ -16,6 +16,7 @@
 #include <affinity.h>
 #include <logger.h>
 #include <common_const.h>
+#include <machinarium/io_method.h>
 
 #ifdef LDAP_FOUND
 #define LDAP_MIN_COROUTINE_STACK_SIZE 16
@@ -127,7 +128,7 @@ struct od_config {
 	od_config_conn_drop_options_t conn_drop_options;
 	int bindwith_reuseport;
 	/*                         */
-	char io_method[sizeof("io_uring")];
+	mm_io_method_t io_method;
 	int readahead;
 	int writebuf;
 	int nodelay;
@@ -237,6 +238,7 @@ typedef enum {
 	OD_CONFIG_FIELD_BOOL,
 	OD_CONFIG_FIELD_STRING,
 	OD_CONFIG_FIELD_STRING_INLINE,
+	OD_CONFIG_FIELD_IO_METHOD,
 } od_config_field_type_t;
 
 typedef struct {

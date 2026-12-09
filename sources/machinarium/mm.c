@@ -13,7 +13,7 @@
 static int machinarium_stack_size = 0;
 static int machinarium_system_stack_size = 0;
 static int machinarium_pool_size = 0;
-static const char *machinarium_io_method = MM_DEFAULT_IO_METHOD;
+static mm_io_method_t machinarium_io_method = MM_IO_METHOD_DEFAULT;
 static int machinarium_coroutine_cache_size = 0;
 static int machinarium_msg_cache_gc_size = 0;
 static int machinarium_msg_cache_gc_count = 0;
@@ -41,10 +41,9 @@ MACHINE_API void machinarium_set_pool_size(int size)
 	machinarium_pool_size = size;
 }
 
-MACHINE_API int machinarium_set_io_method(const char *name)
+MACHINE_API int machinarium_set_io_method(mm_io_method_t method)
 {
-	const char *method = mm_io_method_parse(name);
-	if (method == NULL) {
+	if (!mm_io_method_available(method)) {
 		return -1;
 	}
 	machinarium_io_method = method;
