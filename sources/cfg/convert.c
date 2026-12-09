@@ -638,15 +638,20 @@ int convert_global(const od_cfg_global_t *cfg, od_config_t *config,
 	COPY_STR(cfg->log_syslog_facility, config->log_syslog_facility, diags);
 
 	if (cfg->io_method.seen.is_set) {
-		const char *method = cfg->io_method.value;
-		if (mm_io_method_parse(method) == NULL) {
+		char available[64];
+		mm_io_method_t method =
+			mm_io_method_parse(cfg->io_method.value);
+
+		if (method == MM_IO_METHOD_UNDEF) {
+			mm_io_method_available_names(available,
+						     sizeof(available));
 			od_cfg_diag_error(
 				diags, cfg->io_method.seen.location,
 				"invalid io_method '%s' (available: %s)",
-				method, MM_AVAILABLE_IO_METHODS);
+				cfg->io_method.value, available);
 			return -1;
 		}
-		strcpy(config->io_method, method);
+		config->io_method = method;
 	}
 
 	if (cfg->availability_zone.seen.is_set) {

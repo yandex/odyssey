@@ -6,6 +6,7 @@
  * cooperative multitasking engine.
  */
 
+#include <machinarium/io_method.h>
 #include <machinarium/machine_mgr.h>
 #include <machinarium/task_mgr.h>
 
@@ -17,7 +18,7 @@ struct mm_config {
 	int stack_size;
 	int system_stack_size;
 	int pool_size;
-	const char *io_method;
+	mm_io_method_t io_method;
 	int coroutine_cache_size;
 	int msg_cache_gc_size;
 	int msg_cache_gc_count;
