@@ -8,6 +8,28 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
+static mm_io_t *connected_client;
+
+static int client_connect(mm_io_t *io, struct sockaddr *sa, uint32_t time_ms)
+{
+	test(io->fd == -1);
+	connected_client = io;
+	return mm_net_native.connect(io, sa, time_ms);
+}
+
+static int client_close(mm_io_t *io)
+{
+	test(io == connected_client);
+	test(io->fd >= 0);
+	connected_client = NULL;
+	return mm_net_native.close(io);
+}
+
+static const mm_net_ops_t client_ops = {
+	.connect = client_connect,
+	.close = client_close,
+};
+
 static void server(void *arg)
 {
 	(void)arg;
@@ -51,6 +73,7 @@ static void client(void *arg)
 	(void)arg;
 	mm_io_t *client = mm_io_create();
 	test(client != NULL);
+	client->net_ops = &client_ops;
 
 	struct sockaddr_in sa;
 	sa.sin_family = AF_INET;
@@ -59,6 +82,7 @@ static void client(void *arg)
 	int rc;
 	rc = mm_io_connect(client, (struct sockaddr *)&sa, UINT32_MAX);
 	test(rc == 0);
+	test(connected_client == client);
 
 	machine_msg_t *msg;
 	msg = mm_io_read_msg(client, 12, UINT32_MAX);
@@ -72,6 +96,8 @@ static void client(void *arg)
 
 	rc = mm_io_close(client);
 	test(rc == 0);
+	test(connected_client == NULL);
+	test(client->fd == -1);
 	mm_io_free(client);
 }
 
