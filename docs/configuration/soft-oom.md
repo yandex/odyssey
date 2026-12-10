@@ -2,6 +2,12 @@
 
 See [soft OOM feature](../features/soft-oom.md) for more about soft OOM.
 
+While soft OOM is active Odyssey rejects new client connections for
+remote storages, stops opening new server-side connections (existing
+clients that try to get a backend link get `soft out of memory` error)
+and does not run the periodic `min_pool_size` preconnect. Cancel
+requests and the local console are not affected.
+
 ## **soft_oom_limit**
 *size*
 

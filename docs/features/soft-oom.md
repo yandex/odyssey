@@ -76,3 +76,11 @@ psql: error: connection to server at "localhost" (::1), port 6432 failed: Connec
 	Is the server running on that host and accepting TCP/IP connections?
 connection to server at "localhost" (127.0.0.1), port 6432 failed: FATAL:  odyssey: cbde8d0203caf: soft out of memory
 ```
+
+While soft OOM is active Odyssey also stops opening new server-side
+connections for remote storages: existing client connections that need
+a new backend link (for example, in transaction pooling mode) get the
+same `soft out of memory` error and are dropped, and the periodic
+`min_pool_size` preconnect does not refill the pools. Cancel requests
+are still forwarded to the server, and the local Odyssey console keeps
+working.

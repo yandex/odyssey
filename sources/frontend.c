@@ -647,6 +647,14 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 		/* connect to server, if necessary */
 		if (od_backend_not_connected(server)) {
 			int rc;
+			if (storage->storage_type == OD_RULE_STORAGE_REMOTE &&
+			    od_global_is_in_soft_oom(client->global)) {
+				od_error(
+					&instance->logger, client, server,
+					"drop connection due to soft oom: server connect rejected");
+				return OD_ESERVER_SOFT_OOM;
+			}
+
 			atomic_fetch_add(&router->servers_routing, 1);
 
 			od_assert(client->source != NULL);
@@ -2721,6 +2729,14 @@ od_frontend_replication_proxy_attach(od_client_t *client,
 {
 	od_instance_t *instance = client->global->instance;
 
+	if (storage->storage_type == OD_RULE_STORAGE_REMOTE &&
+	    od_global_is_in_soft_oom(client->global)) {
+		od_error(
+			&instance->logger, client, NULL,
+			"drop connection due to soft oom: server connect rejected");
+		return OD_ESERVER_SOFT_OOM;
+	}
+
 	char addr[256];
 	od_address_to_str(&endpoint->address, addr, sizeof(addr) - 1);
 
@@ -3040,9 +3056,14 @@ static void od_frontend_replication_proxy(od_client_t *client)
 	od_rules_storage_unref(storage);
 
 	if (status != OD_OK) {
-		od_frontend_fatal(
-			client, KIWI_CONNECTION_FAILURE,
-			"failed to connect to remote server for replication connection");
+		if (status == OD_ESERVER_SOFT_OOM) {
+			od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
+					  "soft out of memory");
+		} else {
+			od_frontend_fatal(
+				client, KIWI_CONNECTION_FAILURE,
+				"failed to connect to remote server for replication connection");
+		}
 		goto done;
 	}
 
@@ -3377,6 +3398,13 @@ static void od_frontend_cleanup(od_client_t *client,
 		if (client->server) {
 			od_router_close(router, client);
 		}
+		break;
+
+	case OD_ESERVER_SOFT_OOM:
+		od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
+				  "soft out of memory");
+		od_frontend_on_client_disconnect(status, client,
+						 1 /* force server close */);
 		break;
 
 	case OD_ESERVER_OOM:
