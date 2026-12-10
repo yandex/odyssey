@@ -148,7 +148,6 @@
 }
 
 %token ERROR_TOKEN
-%token INTEGER_OVERFLOW "number is out of range"
 
 /* PostgreSQL GUC-style time value with a unit, e.g. 500ms or 1h */
 %token <num> DURATION
@@ -828,10 +827,11 @@ top_item:
 					$2, 1, MM_IO_URING_QUEUE_DEPTH_MAX,
 					@1, "io_uring_queue_depth");
 		}
-	| IO_URING_QUEUE_DEPTH INTEGER_OVERFLOW
+	| IO_URING_QUEUE_DEPTH ERROR_TOKEN
 		{
-			od_cfg_diag_error(ctx->diags, @2,
-					  "value for option 'io_uring_queue_depth' is out of integer bounds");
+			od_cfg_diag_error(ctx->diags, @1,
+					  "invalid value for option 'io_uring_queue_depth'");
+			YYABORT;
 		}
 	| READAHEAD size_value
 		{
