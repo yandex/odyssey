@@ -55,6 +55,7 @@ set(od_src
     machinarium/bio_zpq.c
     machinarium/bio_buf.c
     machinarium/io.c
+    machinarium/net_native.c
     machinarium/close.c
     machinarium/connect.c
     machinarium/bind.c

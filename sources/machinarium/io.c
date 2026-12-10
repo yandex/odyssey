@@ -264,6 +264,7 @@ mm_io_t *mm_io_create(void)
 		return NULL;
 	}
 	memset(io, 0, sizeof(*io));
+	io->net_ops = &mm_net_native;
 	io->fd = -1;
 	mm_cond_init(&io->cond);
 	mm_tls_init(io);

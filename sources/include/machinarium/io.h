@@ -12,6 +12,7 @@
 
 #include <machinarium/fd.h>
 #include <machinarium/cond.h>
+#include <machinarium/net.h>
 #include <machinarium/tls.h>
 
 typedef struct mm_tls mm_tls_t;
@@ -58,6 +59,7 @@ enum {
 };
 
 struct mm_io {
+	const mm_net_ops_t *net_ops;
 	int fd;
 	mm_fd_t handle;
 	int attached;
