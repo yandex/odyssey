@@ -216,9 +216,7 @@ REAL         [-+]?({DIGIT}+[.]{DIGIT}*|[.]{DIGIT}+)([Ee][-+]?{DIGIT}+)?
 					}
 					int64_t v = strtoll(yytext, NULL, base);
 					if (errno == ERANGE) {
-						od_cfg_diag_error(yyextra->diags, *yylloc,
-								  "number is out of range");
-						return ERROR_TOKEN;
+						return INTEGER_OVERFLOW;
 					}
 
 					yylval->num = v;

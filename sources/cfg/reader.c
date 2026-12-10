@@ -123,6 +123,7 @@ static void od_cfg_global_merge(od_cfg_global_t *dst, od_cfg_global_t *src)
 	MERGE_INT(dst, src, client_max_routing);
 	MERGE_INT(dst, src, accept_rate_limit);
 	MERGE_U64(dst, src, server_login_retry_ms);
+	MERGE_INT(dst, src, io_uring_queue_depth);
 	MERGE_INT(dst, src, readahead);
 	MERGE_INT(dst, src, writebuf);
 	MERGE_U64(dst, src, keepalive_ms);

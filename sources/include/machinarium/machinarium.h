@@ -74,6 +74,9 @@ MACHINE_API void machinarium_set_pool_size(int size);
 /* Configure the next machinarium_init(). Return -1 for an unsupported method. */
 MACHINE_API int machinarium_set_io_method(mm_io_method_t method);
 
+/* Requested SQ entries per worker ring for the next machinarium_init(). */
+MACHINE_API int machinarium_set_io_uring_queue_depth(int depth);
+
 MACHINE_API void machinarium_set_coroutine_cache_size(int size);
 
 MACHINE_API void machinarium_set_msg_cache_gc_size(int size);

@@ -74,6 +74,7 @@
 	#include <cfg/model.h>
 	#include <cfg/reader.h>
 	#include <cfg/keywords.h>
+	#include <machinarium/uring.h>
 	#include <misc.h>
 	#include <duration.h>
 	#include <sysv.h>
@@ -147,6 +148,7 @@
 }
 
 %token ERROR_TOKEN
+%token INTEGER_OVERFLOW "number is out of range"
 
 /* PostgreSQL GUC-style time value with a unit, e.g. 500ms or 1h */
 %token <num> DURATION
@@ -209,6 +211,7 @@
 %token ACCEPT_RATE_LIMIT "accept_rate_limit"
 %token SERVER_LOGIN_RETRY "server_login_retry"
 %token IO_METHOD "io_method"
+%token IO_URING_QUEUE_DEPTH "io_uring_queue_depth"
 %token READAHEAD "readahead"
 %token WRITEBUF "writebuf"
 %token KEEPALIVE "keepalive"
@@ -817,6 +820,18 @@ top_item:
 			od_cfg_set_string(ctx->diags, &ctx->model->global.io_method,
 					  $2, @1, "io_method");
 			$2 = NULL;
+		}
+	| IO_URING_QUEUE_DEPTH int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+					&ctx->model->global.io_uring_queue_depth,
+					$2, 1, MM_IO_URING_QUEUE_DEPTH_MAX,
+					@1, "io_uring_queue_depth");
+		}
+	| IO_URING_QUEUE_DEPTH INTEGER_OVERFLOW
+		{
+			od_cfg_diag_error(ctx->diags, @2,
+					  "value for option 'io_uring_queue_depth' is out of integer bounds");
 		}
 	| READAHEAD size_value
 		{

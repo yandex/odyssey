@@ -63,6 +63,7 @@ static const od_cfg_keyword_t keywords[] = {
 	{ "accept_rate_limit", ACCEPT_RATE_LIMIT },
 	{ "server_login_retry", SERVER_LOGIN_RETRY },
 	{ "io_method", IO_METHOD },
+	{ "io_uring_queue_depth", IO_URING_QUEUE_DEPTH },
 	{ "readahead", READAHEAD },
 	{ "writebuf", WRITEBUF },
 	{ "keepalive", KEEPALIVE },

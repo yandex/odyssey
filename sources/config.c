@@ -13,6 +13,7 @@
 
 #include <machinarium/machinarium.h>
 #include <machinarium/io_method.h>
+#include <machinarium/uring.h>
 
 #include <status.h>
 #include <types.h>
@@ -65,6 +66,7 @@ void od_config_init(od_config_t *config)
 	config->log_syslog_facility = NULL;
 
 	config->io_method = MM_IO_METHOD_DEFAULT;
+	config->io_uring_queue_depth = MM_IO_URING_QUEUE_DEPTH_DEFAULT;
 	config->readahead = BUFFER_DEFAULT;
 	config->writebuf = BUFFER_DEFAULT;
 	config->nodelay = 1;
@@ -546,6 +548,8 @@ static const od_config_field_t od_config_fields[] = {
 	  offsetof(od_config_t, bindwith_reuseport), 0 },
 	{ "io_method", OD_CONFIG_FIELD_IO_METHOD,
 	  offsetof(od_config_t, io_method), 0 },
+	{ "io_uring_queue_depth", OD_CONFIG_FIELD_INT,
+	  offsetof(od_config_t, io_uring_queue_depth), 0 },
 	{ "readahead", OD_CONFIG_FIELD_INT, offsetof(od_config_t, readahead),
 	  0 },
 	{ "writebuf", OD_CONFIG_FIELD_INT, offsetof(od_config_t, writebuf), 0 },
@@ -910,6 +914,8 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 	       config->stats_interval);
 	od_log(logger, NULL, NULL, "io_method               %s",
 	       mm_io_method_name(config->io_method));
+	od_log(logger, NULL, NULL, "io_uring_queue_depth    %d",
+	       config->io_uring_queue_depth);
 	od_log(logger, NULL, NULL, "readahead               %d",
 	       config->readahead);
 	od_log(logger, NULL, NULL, "writebuf                %d",
