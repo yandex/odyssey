@@ -15,6 +15,9 @@
 #include <machinarium/mm.h>
 #include <machinarium/tls.h>
 #include <machinarium/socket.h>
+#ifdef HAVE_IO_URING
+#include <machinarium/uring_loop.h>
+#endif
 
 static void mm_io_on_read_cb(mm_fd_t *handle)
 {
@@ -227,7 +230,14 @@ int mm_io_buf_disable(mm_io_t *io)
 		return -1;
 	}
 	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
-	if (mm_io_write_pending(io) > 0 || mm_io_read_pending(io) > 0) {
+	int pending = mm_io_write_pending(io);
+	if (pending == 0) {
+		pending = mm_io_read_pending(io);
+	}
+	if (pending < 0) {
+		return -1;
+	}
+	if (pending > 0) {
 		mm_errno_set(EINPROGRESS);
 		return -1;
 	}
@@ -281,6 +291,9 @@ mm_io_t *mm_io_create(void)
 MACHINE_API void mm_io_free(mm_io_t *obj)
 {
 	mm_io_t *io = mm_cast(mm_io_t *, obj);
+	if (mm_io_check_owner(io) == -1) {
+		return;
+	}
 	mm_errno_set(0);
 	mm_bio_free_chain(io->bio);
 	mm_tls_free(io);
@@ -364,6 +377,33 @@ int mm_io_advice_keepalive_usr_timeout(int delay, int interval, int probes)
 	return mm_socket_advice_keepalive_usr_timeout(delay, interval, probes);
 }
 
+#ifdef HAVE_IO_URING
+int mm_io_attach_uring(mm_io_t *io)
+{
+	mm_errno_set(0);
+	if (io->attached || !io->connected) {
+		mm_errno_set(io->attached ? EINPROGRESS : ENOTCONN);
+		return -1;
+	}
+	mm_bio_uring_t *owner = mm_uring_poll_owner(mm_self->loop.poll);
+	if (owner == NULL) {
+		mm_errno_set(ENOTSUP);
+		return -1;
+	}
+	if (!mm_list_empty(&io->cond.awaiters) || io->cond.propagate) {
+		mm_errno_set(EBUSY);
+		return -1;
+	}
+	if (mm_bio_socket_uring_attach(io, owner) == -1) {
+		return -1;
+	}
+	mm_cond_init(&io->recv_cond);
+	io->recv_machine = mm_self;
+	io->attached = MM_IO_ATTACHED_RECV;
+	return 0;
+}
+#endif
+
 int mm_io_attach(mm_io_t *io)
 {
 	mm_errno_set(0);
@@ -379,13 +419,21 @@ int mm_io_attach(mm_io_t *io)
 		mm_errno_set(errno);
 		return -1;
 	}
-	io->attached = 1;
+	io->attached = MM_IO_ATTACHED_POLL;
 	return 0;
 }
 
 int mm_io_detach(mm_io_t *io)
 {
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	mm_errno_set(0);
+#ifdef HAVE_IO_URING
+	if (io->attached == MM_IO_ATTACHED_RECV) {
+		return mm_bio_socket_uring_detach(io);
+	}
+#endif
 	if (!io->attached) {
 		mm_errno_set(ENOTCONN);
 		return -1;
@@ -500,6 +548,10 @@ int mm_io_write_pending(mm_io_t *io)
 
 ssize_t mm_io_read(mm_io_t *io, void *buf, size_t size)
 {
+	/* A buffered BIO can consume a prefix before reaching the socket. */
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	return mm_bio_read(io->bio, buf, size);
 }
 
@@ -670,15 +722,25 @@ int mm_io_format_socket_addr(mm_io_t *io, char *buf, size_t buflen)
 
 int mm_io_wait(mm_io_t *io, uint32_t timeout_ms)
 {
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	if (mm_unlikely(!io->attached)) {
 		abort();
 	}
-
+#ifdef HAVE_IO_URING
+	if (io->recv_machine) {
+		return mm_cond_wait(&io->recv_cond, timeout_ms);
+	}
+#endif
 	return mm_cond_wait(&io->cond, timeout_ms);
 }
 
 void mm_io_set_peer(mm_io_t *io, mm_io_t *peer)
 {
+	if (mm_io_check_peer(io) == -1 || mm_io_check_peer(peer) == -1) {
+		return;
+	}
 	if (mm_unlikely(peer->cond.propagate != NULL)) {
 		abort();
 	}
@@ -689,6 +751,10 @@ void mm_io_set_peer(mm_io_t *io, mm_io_t *peer)
 void mm_io_remove_peer(mm_io_t *io, mm_io_t *peer)
 {
 	if (mm_unlikely(peer->cond.propagate != &io->cond)) {
+		if (mm_io_check_peer(io) == -1 ||
+		    mm_io_check_peer(peer) == -1) {
+			return;
+		}
 		abort();
 	}
 
@@ -829,6 +895,9 @@ int mm_io_poll(mm_io_t *io)
 
 int mm_io_shutdown(mm_io_t *io, uint32_t timeout)
 {
+	if (mm_io_check_owner(io) == -1) {
+		return -1;
+	}
 	mm_errno_set(0);
 	return mm_bio_shutdown(io->bio, timeout);
 }

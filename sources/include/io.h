@@ -68,6 +68,9 @@ static inline int od_io_attach(od_io_t *io)
 	return mm_io_attach(io->io);
 }
 
+/* Before the pool uses uring reads, od_router_create_idle_server() and
+ * od_router_detach() must handle EBUSY before returning the backend to the
+ * pool. Protocol synchronization remains a separate condition for reuse. */
 static inline int od_io_detach(od_io_t *io)
 {
 	return mm_io_detach(io->io);

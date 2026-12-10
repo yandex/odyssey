@@ -165,6 +165,9 @@ int mm_eventfd_write(mm_eventfd_t *efd, uint32_t timeout_ms)
 
 void mm_eventfd_peer_to(mm_eventfd_t *efd, mm_io_t *io)
 {
+	if (mm_io_check_peer(io) == -1) {
+		return;
+	}
 	if (efd->cond.propagate != NULL) {
 		abort();
 	}
@@ -175,6 +178,9 @@ void mm_eventfd_peer_to(mm_eventfd_t *efd, mm_io_t *io)
 void mm_eventfd_remove_peer_to(mm_eventfd_t *efd, mm_io_t *io)
 {
 	if (efd->cond.propagate != &io->cond) {
+		if (mm_io_check_peer(io) == -1) {
+			return;
+		}
 		abort();
 	}
 
