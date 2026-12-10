@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <dirent.h>
 #include <signal.h>
+#include <unistd.h>
 
 #include <machinarium/file.h>
 #include <machinarium/machinarium.h>
@@ -28,7 +29,12 @@
 #define PROC_DIR_PATH "/proc"
 #define PROC_COMM_FMT "/proc/%d/comm"
 #define PROC_SMAPS_ROLLUP "/proc/%d/smaps_rollup"
+#define PROC_STAT_FMT "/proc/%d/stat"
 #define PROC_MEMINFO "/proc/meminfo"
+#define PROC_PRESSURE_MEMORY "/proc/pressure/memory"
+#define PROC_PRESSURE_IO "/proc/pressure/io"
+#define PROC_VMSTAT "/proc/vmstat"
+#define KSWAPD_COMM "kswapd"
 #define POSTGRES_COMM "postgres"
 
 static inline int od_soft_oom_get_system_memory_consumption(uint64_t *result)
@@ -89,6 +95,120 @@ void od_soft_oom_get_system_memory_consumption_from_meminfo(
 
 	*mem_available *= 1024;
 	*mem_total *= 1024;
+}
+
+/* both /proc/pressure/memory and /proc/pressure/io have the same format */
+static inline void
+od_soft_oom_get_psi_full_avg10_from_buffer(char *buf, double *full_avg10)
+{
+	*full_avg10 = 0;
+
+	char *cursor = buf;
+	char *line;
+	while ((line = od_next_line(&cursor)) != NULL) {
+		if (sscanf(line, "full avg10=%lf", full_avg10) == 1) {
+			break;
+		}
+	}
+}
+
+void od_soft_oom_get_psi_memory_pressure_from_buffer(char *buf,
+						     double *full_avg10)
+{
+	od_soft_oom_get_psi_full_avg10_from_buffer(buf, full_avg10);
+}
+
+static inline int od_soft_oom_read_psi(const char *path, double *full_avg10)
+{
+	char *buf;
+	size_t size;
+	if (mm_file_read_all(path, &buf, &size) != 0) {
+		od_gerror(NULL, NULL, "can't open '%s': %s", path,
+			  strerror(errno));
+		return NOT_OK_RESPONSE;
+	}
+
+	od_soft_oom_get_psi_full_avg10_from_buffer(buf, full_avg10);
+
+	mm_free(buf);
+
+	return OK_RESPONSE;
+}
+
+void od_soft_oom_get_io_pressure_from_buffer(char *buf, double *full_avg10)
+{
+	od_soft_oom_get_psi_full_avg10_from_buffer(buf, full_avg10);
+}
+
+void od_soft_oom_get_pgscan_from_buffer(char *buf, uint64_t *result)
+{
+	/*
+	 * sum all pgscan counters (pgscan_kswapd, pgscan_direct, ...) -
+	 * the same value oomd's memory_reclaim plugin reads from cgroup
+	 * memory.stat, but for the whole system
+	 */
+	uint64_t pgscan = 0;
+
+	char *cursor = buf;
+	char *line;
+	while ((line = od_next_line(&cursor)) != NULL) {
+		if (strncmp(line, "pgscan", 6) != 0) {
+			continue;
+		}
+
+		uint64_t value;
+		if (sscanf(line, "%*s %" SCNu64, &value) == 1) {
+			pgscan += value;
+		}
+	}
+
+	*result = pgscan;
+}
+
+static inline int od_soft_oom_get_pgscan(uint64_t *result)
+{
+	char *buf;
+	size_t size;
+	if (mm_file_read_all(PROC_VMSTAT, &buf, &size) != 0) {
+		od_gerror(NULL, NULL, "can't open '%s': %s", PROC_VMSTAT,
+			  strerror(errno));
+		return NOT_OK_RESPONSE;
+	}
+
+	od_soft_oom_get_pgscan_from_buffer(buf, result);
+
+	mm_free(buf);
+
+	return OK_RESPONSE;
+}
+
+void od_soft_oom_get_cpu_time_from_stat_buffer(char *buf, uint64_t *result)
+{
+	*result = 0;
+
+	/*
+	 * /proc/<pid>/stat format (man 5 proc):
+	 *   pid (comm) state ppid pgrp session tty_nr tpgid flags minflt
+	 *   cminflt majflt cmajflt utime stime ...
+	 * comm may contain spaces and parentheses, so search for the last ')'
+	 */
+	char *comm_end = strrchr(buf, ')');
+	if (comm_end == NULL) {
+		return;
+	}
+
+	uint64_t utime = 0;
+	uint64_t stime = 0;
+
+	/* skip state, then ppid..cmajflt (10 fields) */
+	if (sscanf(comm_end + 1,
+		   " %*c %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %" SCNu64
+		   " %" SCNu64,
+		   &utime, &stime) != 2) {
+		return;
+	}
+
+	*result = utime + stime;
 }
 
 static inline void strstrip_right(char *s)
@@ -221,6 +341,59 @@ static inline int od_soft_oom_iterate_procs_by_comm(const char *comm,
 	closedir(proc_dir);
 
 	return rc;
+}
+
+static inline int od_soft_oom_kswapd_cpu_time_cb(pid_t pid, const char *comm,
+						 void *arg)
+{
+	(void)comm;
+
+	typedef struct {
+		uint64_t total;
+		int npids;
+	} kswapd_cpu_arg_t;
+
+	kswapd_cpu_arg_t *karg = arg;
+
+	char stat_path[256];
+	snprintf(stat_path, sizeof(stat_path), PROC_STAT_FMT, pid);
+
+	char *buf;
+	size_t size;
+	if (mm_file_read_all(stat_path, &buf, &size) != 0) {
+		/* return ok in order to not stop on errors */
+		return OK_RESPONSE;
+	}
+
+	uint64_t cpu_time = 0;
+	od_soft_oom_get_cpu_time_from_stat_buffer(buf, &cpu_time);
+	mm_free(buf);
+
+	karg->total += cpu_time;
+	++karg->npids;
+
+	return OK_RESPONSE;
+}
+
+static inline int od_soft_oom_get_kswapd_cpu_time(uint64_t *result)
+{
+	typedef struct {
+		uint64_t total;
+		int npids;
+	} kswapd_cpu_arg_t;
+
+	kswapd_cpu_arg_t arg = { .total = 0, .npids = 0 };
+
+	int rc = od_soft_oom_iterate_procs_by_comm(
+		KSWAPD_COMM, od_soft_oom_kswapd_cpu_time_cb, &arg);
+
+	*result = arg.total;
+
+	if (rc != OK_RESPONSE || arg.npids == 0) {
+		return NOT_OK_RESPONSE;
+	}
+
+	return OK_RESPONSE;
 }
 
 typedef struct {
@@ -356,25 +529,287 @@ static inline int od_soft_oom_get_mem_consumption(od_config_soft_oom_t *config,
 	return od_soft_oom_get_system_memory_consumption(result);
 }
 
-static inline void od_soft_oom_signal_postgres(od_soft_oom_checker_t *checker)
+static inline void od_soft_oom_criteria_to_str(char *buf, size_t size,
+					       int criteria)
+{
+	static const struct {
+		int flag;
+		const char *name;
+	} names[] = {
+		{ OD_SOFT_OOM_CRITERION_MEM_LIMIT, "mem-limit" },
+		{ OD_SOFT_OOM_CRITERION_PSI, "psi" },
+		{ OD_SOFT_OOM_CRITERION_IO, "io" },
+		{ OD_SOFT_OOM_CRITERION_RECLAIM, "reclaim" },
+		{ OD_SOFT_OOM_CRITERION_KSWAPD, "kswapd" },
+	};
+
+	size_t off = 0;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+		if (!(criteria & names[i].flag)) {
+			continue;
+		}
+
+		int rc = snprintf(buf + off, size - off, "%s%s", off ? "|" : "",
+				  names[i].name);
+		if (rc < 0 || (size_t)rc >= size - off) {
+			break;
+		}
+		off += (size_t)rc;
+	}
+}
+
+static inline int mem_limit_bit(od_soft_oom_checker_t *checker)
 {
 	od_config_soft_oom_t *config = checker->config;
+
+	uint64_t used_mem = 0;
+	if (od_soft_oom_get_mem_consumption(config, &used_mem) != OK_RESPONSE) {
+		od_gerror(NULL, NULL, "can't read memory consumption state");
+		return 0;
+	}
+
+	if (used_mem < config->limit_bytes) {
+		return 0;
+	}
+
+	return OD_SOFT_OOM_CRITERION_MEM_LIMIT;
+}
+
+static inline int psi_bit(od_soft_oom_checker_t *checker)
+{
+	od_config_soft_oom_t *config = checker->config;
+
+	double full_avg10 = 0;
+	if (od_soft_oom_read_psi(PROC_PRESSURE_MEMORY, &full_avg10) !=
+	    OK_RESPONSE) {
+		od_gerror(NULL, NULL, "can't read memory pressure state");
+		return 0;
+	}
+
+	od_gdebug(NULL, NULL, "memory pressure 'full avg10': %.2f%%",
+		  full_avg10);
+
+	if (full_avg10 < (double)config->psi.threshold_percent) {
+		return 0;
+	}
+
+	return OD_SOFT_OOM_CRITERION_PSI;
+}
+
+static inline int io_bit(od_soft_oom_checker_t *checker)
+{
+	od_config_soft_oom_t *config = checker->config;
+
+	double full_avg10 = 0;
+	if (od_soft_oom_read_psi(PROC_PRESSURE_IO, &full_avg10) !=
+	    OK_RESPONSE) {
+		od_gerror(NULL, NULL, "can't read io pressure state");
+		return 0;
+	}
+
+	od_gdebug(NULL, NULL, "io pressure 'full avg10': %.2f%%", full_avg10);
+
+	if (full_avg10 < (double)config->io.threshold_percent) {
+		return 0;
+	}
+
+	return OD_SOFT_OOM_CRITERION_IO;
+}
+
+static inline int reclaim_bit(od_soft_oom_checker_t *checker)
+{
+	od_config_soft_oom_t *config = checker->config;
+
+	uint64_t pgscan = 0;
+	if (od_soft_oom_get_pgscan(&pgscan) != OK_RESPONSE) {
+		od_gerror(NULL, NULL, "can't read pgscan from '%s'",
+			  PROC_VMSTAT);
+		return 0;
+	}
+
+	od_gdebug(NULL, NULL, "pgscan: %" PRIu64, pgscan);
+
+	uint64_t now_ms = machine_time_ms();
+	if (pgscan > checker->last_pgscan) {
+		checker->last_reclaim_at_ms = now_ms;
+	}
+	checker->last_pgscan = pgscan;
+
+	if (now_ms - checker->last_reclaim_at_ms >
+	    (uint64_t)config->reclaim.window_ms) {
+		return 0;
+	}
+
+	return OD_SOFT_OOM_CRITERION_RECLAIM;
+}
+
+static inline int kswapd_bit(od_soft_oom_checker_t *checker)
+{
+	od_config_soft_oom_t *config = checker->config;
+
+	uint64_t cpu_time = 0;
+	if (od_soft_oom_get_kswapd_cpu_time(&cpu_time) != OK_RESPONSE) {
+		od_gerror(NULL, NULL, "can't find kswapd processes");
+		return 0;
+	}
+
+	double usage = 0;
+	if (checker->last_kswapd_check_ms != 0) {
+		uint64_t now_ms = machine_time_ms();
+		uint64_t elapsed_ms = now_ms - checker->last_kswapd_check_ms;
+		if (elapsed_ms > 0) {
+			int64_t ticks =
+				(int64_t)(cpu_time -
+					  checker->last_kswapd_cpu_time);
+			if (ticks < 0) {
+				/* kswapd respawned or counter wrapped */
+				ticks = 0;
+			}
+
+			double clk_tck = (double)sysconf(_SC_CLK_TCK);
+			double cpu_seconds = (double)ticks / clk_tck;
+			double elapsed_seconds = (double)elapsed_ms / 1000.0;
+
+			usage = cpu_seconds / elapsed_seconds * 100.0;
+		}
+	}
+
+	checker->last_kswapd_cpu_time = cpu_time;
+	checker->last_kswapd_check_ms = machine_time_ms();
+
+	od_gdebug(NULL, NULL, "kswapd cpu usage: %.2f%%", usage);
+
+	/*
+	 * average over a sliding window, like oomd's KswapdCpuAbove
+	 * plugin does
+	 */
+	int window = (int)((uint64_t)config->kswapd.window_ms /
+			   (uint64_t)config->check_interval_ms);
+	if (window < 1) {
+		window = 1;
+	}
+	if (window > OD_SOFT_OOM_KSWAPD_MAX_SAMPLES) {
+		window = OD_SOFT_OOM_KSWAPD_MAX_SAMPLES;
+	}
+
+	if (checker->kswapd_history_count == window) {
+		checker->kswapd_history_sum -=
+			checker->kswapd_history[checker->kswapd_history_head];
+	} else {
+		++checker->kswapd_history_count;
+	}
+
+	checker->kswapd_history[checker->kswapd_history_head] = usage;
+	checker->kswapd_history_sum += usage;
+	checker->kswapd_history_head =
+		(checker->kswapd_history_head + 1) % window;
+
+	if (checker->kswapd_history_count < window) {
+		return 0;
+	}
+
+	double avg = checker->kswapd_history_sum / (double)window;
+	if (avg <= (double)config->kswapd.threshold_percent) {
+		return 0;
+	}
+
+	return OD_SOFT_OOM_CRITERION_KSWAPD;
+}
+
+static inline int od_soft_oom_update_criteria(od_soft_oom_checker_t *checker)
+{
+	od_config_soft_oom_t *config = checker->config;
+
+	int prev = (int)atomic_load_explicit(&checker->criteria,
+					     memory_order_relaxed);
+	int prev_active = (int)atomic_load_explicit(&checker->active,
+						    memory_order_relaxed);
+
+	int enabled = 0;
+
+	int criteria = 0;
+
+	if (config->limit_bytes > 0) {
+		enabled |= OD_SOFT_OOM_CRITERION_MEM_LIMIT;
+		criteria |= mem_limit_bit(checker);
+	}
+
+	if (config->psi.enabled) {
+		enabled |= OD_SOFT_OOM_CRITERION_PSI;
+		criteria |= psi_bit(checker);
+	}
+
+	if (config->io.enabled) {
+		enabled |= OD_SOFT_OOM_CRITERION_IO;
+		criteria |= io_bit(checker);
+	}
+
+	if (config->reclaim.enabled) {
+		enabled |= OD_SOFT_OOM_CRITERION_RECLAIM;
+		criteria |= reclaim_bit(checker);
+	}
+
+	if (config->kswapd.enabled) {
+		enabled |= OD_SOFT_OOM_CRITERION_KSWAPD;
+		criteria |= kswapd_bit(checker);
+	}
+
+	int active = config->require_all ?
+			     ((criteria & enabled) == enabled && enabled != 0) :
+			     (criteria != 0);
+
+	/*
+	 * criteria is consumed by the checker thread only, so relaxed
+	 * is enough; active is read by worker threads on the connection
+	 * path, publish it with release
+	 */
+	atomic_store_explicit(&checker->criteria, (uint64_t)criteria,
+			      memory_order_relaxed);
+	atomic_store_explicit(&checker->active, (uint64_t)active,
+			      memory_order_release);
+
+	if (active != prev_active) {
+		char criteria_str[64];
+		od_soft_oom_criteria_to_str(criteria_str, sizeof(criteria_str),
+					    criteria);
+		if (active) {
+			od_glog(NULL, NULL, "soft oom is active: %s",
+				criteria_str);
+		} else {
+			od_glog(NULL, NULL, "soft oom is not active anymore");
+		}
+	} else if (criteria != prev) {
+		char criteria_str[64];
+		od_soft_oom_criteria_to_str(criteria_str, sizeof(criteria_str),
+					    criteria);
+		od_gdebug(NULL, NULL, "soft oom criteria updated: %s",
+			  criteria_str);
+	}
+
+	return active;
+}
+
+static inline void od_soft_oom_signal_postgres(od_soft_oom_checker_t *checker)
+{
 	od_config_soft_oom_drop_t *drop = &checker->config->drop;
 
 	if (!drop->process_enabled) {
 		return;
 	}
 
-	uint64_t used_bytes = 0;
-	if (!od_soft_oom_is_in_soft_oom(checker, &used_bytes)) {
+	if (!od_soft_oom_is_in_soft_oom(checker)) {
 		return;
 	}
 
+	char criteria_str[64];
+	od_soft_oom_criteria_to_str(
+		criteria_str, sizeof(criteria_str),
+		(int)atomic_load_explicit(&checker->criteria,
+					  memory_order_relaxed));
+
 	od_glog(NULL, NULL,
-		"used memory (%" PRIu64 ") >= limit (%" PRIu64
-		"), need to signal %d to top %d pss consumers",
-		used_bytes, config->limit_bytes, drop->process_signal,
-		drop->process_max_rate);
+		"soft oom active [%s], need to signal %d to top %d pss consumers",
+		criteria_str, drop->process_signal, drop->process_max_rate);
 
 	list_procs_arg_t arg;
 	list_procs_arg_init(&arg);
@@ -456,23 +891,25 @@ static inline int od_soft_oom_client_drop_cb(od_route_t *route, void **argv)
 
 static inline void od_soft_oom_client_drop(od_soft_oom_checker_t *checker)
 {
-	od_config_soft_oom_t *config = checker->config;
-	od_config_soft_oom_drop_t *drop = &config->drop;
+	od_config_soft_oom_drop_t *drop = &checker->config->drop;
 
 	if (drop->client_percent == 0 || drop->client_max_count == 0) {
 		return;
 	}
 
-	uint64_t used_bytes = 0;
-	if (!od_soft_oom_is_in_soft_oom(checker, &used_bytes)) {
+	if (!od_soft_oom_is_in_soft_oom(checker)) {
 		return;
 	}
 
+	char criteria_str[64];
+	od_soft_oom_criteria_to_str(
+		criteria_str, sizeof(criteria_str),
+		(int)atomic_load_explicit(&checker->criteria,
+					  memory_order_relaxed));
+
 	od_glog(NULL, NULL,
-		"used memory (%" PRIu64 ") >= limit (%" PRIu64
-		"), need to drop %d%% clients (but no more %d clients)",
-		used_bytes, config->limit_bytes, drop->client_percent,
-		drop->client_max_count);
+		"soft oom active [%s], need to drop %d%% clients (but no more %d clients)",
+		criteria_str, drop->client_percent, drop->client_max_count);
 
 	od_router_t *router = od_global_get()->router;
 
@@ -502,14 +939,7 @@ static inline void od_soft_oom_checker(void *arg)
 			continue;
 		}
 
-		uint64_t used_mem = 0;
-		if (od_soft_oom_get_mem_consumption(checker->config,
-						    &used_mem) != OK_RESPONSE) {
-			od_gerror(NULL, NULL, "memory state update failed");
-			continue;
-		}
-
-		atomic_store(&checker->current_memory_usage, used_mem);
+		od_soft_oom_update_criteria(checker);
 
 		od_soft_oom_signal_postgres(checker);
 		od_soft_oom_client_drop(checker);
@@ -524,7 +954,15 @@ int od_soft_oom_start_checker(od_config_soft_oom_t *config,
 		return NOT_OK_RESPONSE;
 	}
 
-	atomic_store(&checker->current_memory_usage, 0);
+	atomic_store_explicit(&checker->criteria, 0, memory_order_relaxed);
+	atomic_store_explicit(&checker->active, 0, memory_order_relaxed);
+	checker->last_pgscan = 0;
+	checker->last_reclaim_at_ms = 0;
+	checker->last_kswapd_cpu_time = 0;
+	checker->last_kswapd_check_ms = 0;
+	checker->kswapd_history_sum = 0;
+	checker->kswapd_history_count = 0;
+	checker->kswapd_history_head = 0;
 	checker->stop_flag = stop_flag;
 	checker->config = config;
 
@@ -556,20 +994,28 @@ void od_soft_oom_stop_checker(od_soft_oom_checker_t *checker)
 
 	machine_wait_flag_destroy(checker->stop_flag);
 
-	checker->current_memory_usage = 0;
+	atomic_store_explicit(&checker->criteria, 0, memory_order_relaxed);
+	atomic_store_explicit(&checker->active, 0, memory_order_relaxed);
+	checker->last_pgscan = 0;
+	checker->last_reclaim_at_ms = 0;
+	checker->last_kswapd_cpu_time = 0;
+	checker->last_kswapd_check_ms = 0;
+	checker->kswapd_history_sum = 0;
+	checker->kswapd_history_count = 0;
+	checker->kswapd_history_head = 0;
 	checker->machine_id = 0;
 	checker->stop_flag = NULL;
 }
 
-int od_soft_oom_is_in_soft_oom(od_soft_oom_checker_t *checker,
-			       uint64_t *used_memory)
+int od_soft_oom_is_in_soft_oom(od_soft_oom_checker_t *checker)
 {
-	*used_memory = atomic_load(&checker->current_memory_usage);
-	uint64_t limit = checker->config->limit_bytes;
+	/* paired with the release store in od_soft_oom_update_criteria */
+	int active = (int)atomic_load_explicit(&checker->active,
+					       memory_order_relaxed);
 
-	if (*used_memory < limit && od_injection_is_active("soft_oom_force")) {
-		*used_memory = limit;
+	if (!active && od_injection_is_active("soft_oom_force")) {
+		active = 1;
 	}
 
-	return *used_memory >= limit;
+	return active;
 }

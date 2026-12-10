@@ -269,7 +269,7 @@ mm_io_t *mm_io_create(void)
 	mm_tls_init(io);
 	const mm_bio_methods_t *methods = &mm_bio_socket_methods;
 #ifdef HAVE_IO_URING
-	if (strcmp(machinarium.config.io_method, "io_uring") == 0) {
+	if (machinarium.config.io_method == MM_IO_METHOD_IO_URING) {
 		methods = &mm_bio_socket_uring_methods;
 	}
 #endif
