@@ -21,6 +21,7 @@ ODYSSEY_ORACLELINUX_VERSION ?= 8
 ODYSSEY_CC ?= gcc
 ODYSSEY_CMAKE_EXTRA ?=
 PROTO_TEST_TAG ?= all
+ODYSSEY_INSTALL_NAME ?= odyssey
 
 CMAKE_FLAGS += $(ODYSSEY_CMAKE_EXTRA)
 
@@ -143,7 +144,7 @@ package-jammy:
 	./docker/dpkg/runner.sh -c jammy -o build
 
 install:
-	install -D build/sources/odyssey $(DESTDIR)/usr/bin/odyssey
+	install -D build/sources/odyssey $(DESTDIR)/usr/bin/$(ODYSSEY_INSTALL_NAME)
 
 quickstart: build_images
 	docker run -d \
