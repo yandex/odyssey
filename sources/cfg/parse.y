@@ -278,6 +278,12 @@
 %token SOFT_OOM_PROCESS_DROP_MAX_RATE "soft_oom_process_drop_max_rate"
 %token SOFT_OOM_CLIENT_DROP_PERCENT "soft_oom_client_drop_percent"
 %token SOFT_OOM_CLIENT_DROP_MAX_COUNT "soft_oom_client_drop_max_count"
+%token SOFT_OOM_PSI_THRESHOLD "soft_oom_psi_threshold"
+%token SOFT_OOM_IO_THRESHOLD "soft_oom_io_threshold"
+%token SOFT_OOM_RECLAIM_WINDOW_MS "soft_oom_reclaim_window_ms"
+%token SOFT_OOM_KSWAPD_THRESHOLD "soft_oom_kswapd_threshold"
+%token SOFT_OOM_KSWAPD_WINDOW_MS "soft_oom_kswapd_window_ms"
+%token SOFT_OOM_ACTIVATION_MODE "soft_oom_activation_mode"
 %token LDAP_ENDPOINT "ldap_endpoint"
 %token LDAP_SERVER "ldapserver"
 %token LDAP_PORT "ldapport"
@@ -1161,11 +1167,63 @@ top_item:
 	| SOFT_OOM_CLIENT_DROP_MAX_COUNT int_value
 		{
 			od_cfg_set_int_range_from_i64(ctx->diags,
-									&ctx->model->soft_oom.drop.client_max_count,
-									$2,
-									0, INT_MAX,
+										&ctx->model->soft_oom.drop.client_max_count,
+										$2,
+										0, INT_MAX,
+										@1,
+										"soft_oom_client_drop_max_count");
+		}
+	| SOFT_OOM_PSI_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.psi_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_psi_threshold");
+		}
+	| SOFT_OOM_IO_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.io_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_io_threshold");
+		}
+	| SOFT_OOM_RECLAIM_WINDOW_MS time_value
+		{
+			od_cfg_set_time_u64_ms(ctx->diags,
+									&ctx->model->soft_oom.reclaim_window_ms,
+									&$2, 1, 0, INT_MAX,
 									@1,
-									"soft_oom_client_drop_max_count");
+									"soft_oom_reclaim_window_ms");
+		}
+	| SOFT_OOM_KSWAPD_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.kswapd_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_kswapd_threshold");
+		}
+	| SOFT_OOM_KSWAPD_WINDOW_MS time_value
+		{
+			od_cfg_set_time_u64_ms(ctx->diags,
+									&ctx->model->soft_oom.kswapd_window_ms,
+									&$2, 1, 0, INT_MAX,
+									@1,
+									"soft_oom_kswapd_window_ms");
+		}
+	| SOFT_OOM_ACTIVATION_MODE string_value
+		{
+			od_cfg_set_string(ctx->diags,
+							  &ctx->model->soft_oom.activation_mode,
+							  $2,
+							  @1,
+							  "soft_oom_activation_mode");
+			$2 = NULL;
 		}
 	| QUERY_PARSING_MODE DISABLED
 		{

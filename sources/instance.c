@@ -603,7 +603,7 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	/* start aync logging thread if needed */
 	od_logger_load(&instance->logger);
 
-	if (instance->config.soft_oom.enabled) {
+	if (od_config_soft_oom_is_enabled(&instance->config.soft_oom)) {
 		rc = od_soft_oom_start_checker(&instance->config.soft_oom,
 					       &global->soft_oom);
 		if (rc != OK_RESPONSE) {
