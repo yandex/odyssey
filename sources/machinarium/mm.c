@@ -11,6 +11,7 @@
 #include <machinarium/mm.h>
 #include <machinarium/io_method.h>
 #include <machinarium/tls.h>
+#include <machinarium/uring.h>
 
 #if defined(MM_OS_LINUX)
 #include <machinarium/epoll.h>
@@ -28,6 +29,7 @@ static int machinarium_stack_size = 0;
 static int machinarium_system_stack_size = 0;
 static int machinarium_pool_size = 0;
 static mm_io_method_t machinarium_io_method = MM_IO_METHOD_DEFAULT;
+static int machinarium_io_uring_queue_depth = MM_IO_URING_QUEUE_DEPTH_DEFAULT;
 static int machinarium_coroutine_cache_size = 0;
 static int machinarium_msg_cache_gc_size = 0;
 static int machinarium_msg_cache_gc_count = 0;
@@ -61,6 +63,15 @@ MACHINE_API int machinarium_set_io_method(mm_io_method_t method)
 		return -1;
 	}
 	machinarium_io_method = method;
+	return 0;
+}
+
+MACHINE_API int machinarium_set_io_uring_queue_depth(int depth)
+{
+	if (depth < 1 || depth > MM_IO_URING_QUEUE_DEPTH_MAX) {
+		return -1;
+	}
+	machinarium_io_uring_queue_depth = depth;
 	return 0;
 }
 
@@ -111,6 +122,8 @@ MACHINE_API int machinarium_init(void)
 	machinarium.config.system_stack_size = machinarium_system_stack_size;
 	machinarium.config.pool_size = machinarium_pool_size;
 	machinarium.config.io_method = machinarium_io_method;
+	machinarium.config.io_uring_queue_depth =
+		machinarium_io_uring_queue_depth;
 	machinarium.config.poll_if = &MM_DEFAULT_POLL_IF;
 #ifdef HAVE_IO_URING
 	if (machinarium_io_method == MM_IO_METHOD_IO_URING) {
