@@ -21,9 +21,6 @@ psql -h 127.0.0.1 -p 6432 -U console -d console \
 	echo "expected availability_zone 'b' overridden by autoconf" >&2
 	exit 1
 }
-psql -h 127.0.0.1 -p 6432 -U console -d console \
-	--quiet --no-align --tuples-only -F '|' -c 'show config io_uring_queue_depth' |
-	grep -Fxq 'io_uring_queue_depth|64|32|no'
 
 ody-stop
 

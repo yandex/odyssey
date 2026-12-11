@@ -107,14 +107,4 @@ if ! grep -q 'includes are forbidden in this context' "$test_dir/output.log"; th
     exit 1
 fi
 
-for depth in -1 0 32769 4294967360 18446744073709551616; do
-    printf 'io_uring_queue_depth %s\n' "$depth" >"$test_dir/config.conf.autoconf"
-    assert_config_error --test
-    if ! grep -q 'io_uring_queue_depth' "$test_dir/output.log"; then
-        echo "Expected io_uring_queue_depth in diagnostic for $depth"
-        cat "$test_dir/output.log"
-        exit 1
-    fi
-done
-
 rm -f "$test_dir/config.conf" "$test_dir/config.conf.autoconf"

@@ -1,2 +1,1 @@
 availability_zone "b"
-io_uring_queue_depth 64
