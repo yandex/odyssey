@@ -74,6 +74,7 @@ struct mm_io {
 	/* tls */
 	mm_tls_t *tls;
 	SSL *tls_ssl;
+	int tls_read_eof;
 	int tls_error;
 	char tls_error_msg[128];
 	/* connect */
@@ -104,6 +105,20 @@ int mm_io_socket(mm_io_t *, struct sockaddr *);
 ssize_t mm_io_write(mm_io_t *, const void *, size_t, size_t *processed);
 ssize_t mm_io_writev(mm_io_t *, const struct iovec *, int, size_t *processed);
 ssize_t mm_io_read(mm_io_t *, void *, size_t);
+
+/*
+ * Message-level operations: raw reads/writes wrapped into a
+ * retry-and-wait loop with a timeout.
+ *
+ * mm_io_read_msg reads exactly size bytes into a freshly allocated
+ * message and returns it, or NULL on error/timeout/eof.
+ *
+ * mm_io_write_msg writes the whole message and frees it.
+ * mm_io_write_msg_no_free leaves the message intact.
+ */
+machine_msg_t *mm_io_read_msg(mm_io_t *, size_t, uint32_t time_ms);
+int mm_io_write_msg(mm_io_t *, machine_msg_t *, uint32_t time_ms);
+int mm_io_write_msg_no_free(mm_io_t *, machine_msg_t *, uint32_t time_ms);
 int mm_io_format_socket_addr(mm_io_t *, char *, size_t);
 int mm_io_read_pending(mm_io_t *);
 int mm_io_write_pending(mm_io_t *);
@@ -131,6 +146,13 @@ int mm_io_advice_keepalive_usr_timeout(int delay, int interval, int probes);
  */
 int mm_io_buf_enable(mm_io_t *, size_t write_size, size_t read_size);
 int mm_io_buf_disable(mm_io_t *);
+
+struct iovec mm_io_buf_peek(mm_io_t *);
+void mm_io_buf_peek_commit(mm_io_t *, size_t);
+ssize_t mm_io_buf_try_refill(mm_io_t *);
+/* read pending of the stack below the buf layer */
+int mm_io_buf_below_pending(mm_io_t *);
+
 /*
  * A single flush attempt: return 0 when the stack is drained, -1 with
  * EAGAIN on a stall. Waiting is up to the caller.

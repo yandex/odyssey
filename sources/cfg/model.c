@@ -397,6 +397,7 @@ void od_cfg_global_free(od_cfg_global_t *g)
 	od_cfg_bool_field_free(&g->disable_nolinger);
 	od_cfg_bool_field_free(&g->log_general_stats_prom);
 	od_cfg_bool_field_free(&g->log_route_stats_prom);
+	od_cfg_bool_field_free(&g->replication_proxy);
 	od_cfg_bool_field_free(&g->replication_proxy_phys);
 	od_cfg_bool_field_free(&g->replication_proxy_logic);
 	od_cfg_bool_field_free(&g->ignore_cancel);
@@ -407,6 +408,7 @@ void od_cfg_global_free(od_cfg_global_t *g)
 	od_cfg_string_field_free(&g->unix_socket_mode);
 	od_cfg_string_field_free(&g->locks_dir);
 	od_cfg_string_field_free(&g->external_auth_socket_path);
+	od_cfg_string_field_free(&g->io_method);
 	od_cfg_string_field_free(&g->availability_zone);
 	od_cfg_string_field_free(&g->log_file);
 	od_cfg_string_field_free(&g->log_format);
@@ -470,8 +472,16 @@ void od_cfg_model_free(od_cfg_model_t *model)
 	od_cfg_u64_field_free(&model->soft_oom.limit);
 	od_cfg_string_field_free(&model->soft_oom.process);
 	od_cfg_u64_field_free(&model->soft_oom.check_interval_ms);
-	od_cfg_string_field_free(&model->soft_oom.drop.signal);
-	od_cfg_int_field_free(&model->soft_oom.drop.max_rate);
+	od_cfg_string_field_free(&model->soft_oom.drop.process_signal);
+	od_cfg_int_field_free(&model->soft_oom.drop.process_max_rate);
+	od_cfg_int_field_free(&model->soft_oom.drop.client_percent);
+	od_cfg_int_field_free(&model->soft_oom.drop.client_max_count);
+	od_cfg_int_field_free(&model->soft_oom.psi_threshold);
+	od_cfg_int_field_free(&model->soft_oom.io_threshold);
+	od_cfg_u64_field_free(&model->soft_oom.reclaim_window_ms);
+	od_cfg_int_field_free(&model->soft_oom.kswapd_threshold);
+	od_cfg_u64_field_free(&model->soft_oom.kswapd_window_ms);
+	od_cfg_string_field_free(&model->soft_oom.activation_mode);
 
 	od_cfg_query_parsing_mode_free(&model->query_parsing.mode);
 	od_cfg_u64_field_free(&model->query_parsing.mem_limit);
@@ -1194,12 +1204,26 @@ static int od_cfg_validate_soft_oom(od_cfg_model_t *model,
 				    od_cfg_diag_list_t *diags)
 {
 	od_cfg_soft_oom_t *so = &model->soft_oom;
-
-	int any = so->process.seen.is_set ||
-		  so->check_interval_ms.seen.is_set ||
-		  so->drop.signal.seen.is_set || so->drop.max_rate.seen.is_set;
+	int any =
+		so->process.seen.is_set || so->check_interval_ms.seen.is_set ||
+		so->drop.process_signal.seen.is_set ||
+		so->drop.process_max_rate.seen.is_set ||
+		so->drop.client_percent.seen.is_set ||
+		so->drop.client_max_count.seen.is_set ||
+		so->psi_threshold.seen.is_set || so->io_threshold.seen.is_set ||
+		so->reclaim_window_ms.seen.is_set ||
+		so->kswapd_threshold.seen.is_set ||
+		so->kswapd_window_ms.seen.is_set ||
+		so->activation_mode.seen.is_set;
 
 	if (!so->limit.seen.is_set) {
+		/* soft oom can be driven by psi/io/reclaim/kswapd criteria only */
+		if (so->psi_threshold.seen.is_set ||
+		    so->io_threshold.seen.is_set ||
+		    so->reclaim_window_ms.seen.is_set ||
+		    so->kswapd_threshold.seen.is_set) {
+			return 0;
+		}
 		if (any) {
 			od_cfg_diag_error(
 				diags,
@@ -1207,9 +1231,15 @@ static int od_cfg_validate_soft_oom(od_cfg_model_t *model,
 					so->process.seen.location :
 				so->check_interval_ms.seen.is_set ?
 					so->check_interval_ms.seen.location :
-				so->drop.signal.seen.is_set ?
-					so->drop.signal.seen.location :
-					so->drop.max_rate.seen.location,
+				so->drop.process_signal.seen.is_set ?
+					so->drop.process_signal.seen.location :
+				so->drop.process_max_rate.seen.is_set ?
+					so->drop.process_max_rate.seen.location :
+				so->drop.client_percent.seen.is_set ?
+					so->drop.client_percent.seen.location :
+				so->drop.client_max_count.seen.is_set ?
+					so->drop.client_max_count.seen.location :
+					so->activation_mode.seen.location,
 				"soft_oom_limit is not set for soft_oom");
 			return -1;
 		}

@@ -22,6 +22,7 @@ check_file() {
 }
 
 check_search_path() {
+    check_file search_path_glued '-csearch_path=public'
     check_file search_path_restore '-c search_path="odyssey\ test\ path",\ "odyssey_test_""quote",\ public'
 
     local long_path=public
@@ -57,6 +58,18 @@ if PGOPTIONS='-c search_path=public$;\ SELECT\ 1\ AS\ x$' \
     cat /tests/pgoptions/results/rejected.out
     exit 1
 fi
+
+# malformed options must be reported to the client as a fatal error,
+# not closed silently
+if PGOPTIONS='-xfoo' psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT 1' \
+    > /tests/pgoptions/results/invalid_options.out 2>&1; then
+    cat /tests/pgoptions/results/invalid_options.out
+    exit 1
+fi
+grep -q 'invalid command-line argument' /tests/pgoptions/results/invalid_options.out || {
+    cat /tests/pgoptions/results/invalid_options.out
+    exit 1
+}
 
 ody-stop
 

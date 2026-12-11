@@ -570,6 +570,11 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	machinarium_set_system_stack_size(
 		instance->config.system_coroutine_stack_size);
 	machinarium_set_pool_size(instance->config.resolvers);
+	if (machinarium_set_io_method(instance->config.io_method) == -1) {
+		od_error(&instance->logger, NULL, NULL,
+			 "unsupported io_method");
+		goto error;
+	}
 	machinarium_set_coroutine_cache_size(instance->config.cache_coroutine);
 	machinarium_set_msg_cache_gc_size(instance->config.cache_msg_gc_size);
 	machinarium_set_msg_cache_gc_count(instance->config.cache_msg_gc_count);
@@ -577,7 +582,8 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	rc = machinarium_init();
 	if (rc == -1) {
 		od_error(&instance->logger, NULL, NULL,
-			 "failed to init machinarium");
+			 "failed to init machinarium with io_method '%s'",
+			 mm_io_method_name(instance->config.io_method));
 		goto error;
 	}
 
@@ -598,7 +604,7 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	/* start aync logging thread if needed */
 	od_logger_load(&instance->logger);
 
-	if (instance->config.soft_oom.enabled) {
+	if (od_config_soft_oom_is_enabled(&instance->config.soft_oom)) {
 		rc = od_soft_oom_start_checker(&instance->config.soft_oom,
 					       &global->soft_oom);
 		if (rc != OK_RESPONSE) {
@@ -633,6 +639,9 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 	return rc;
 
 error:
+	if (global != NULL && global->soft_oom.machine_id != -1) {
+		od_soft_oom_stop_checker(&global->soft_oom);
+	}
 	if (cron_initialized) {
 		od_cron_free(&cron);
 	}

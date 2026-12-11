@@ -814,6 +814,21 @@ int od_backend_connect_to(od_server_t *server, const od_address_t *address,
 		}
 	}
 
+	rc = od_readahead_enable(&server->io,
+				 0 /* no writebuf for server connection */,
+				 instance->config.readahead);
+	if (rc == -1) {
+		od_error(&instance->logger, NULL, server,
+			 "failed to enable server readahead, errno = %d (%s)",
+			 machine_errno(), strerror(machine_errno()));
+		/*
+		 * the io is left for the caller: od_io_prepare() has
+		 * already published it as server->io.io, the caller
+		 * closes it via od_io_close()
+		 */
+		return -1;
+	}
+
 	uint64_t time_connect = 0;
 	if (log_session) {
 		time_connect = machine_time_us() - time_connect_start;
@@ -1155,7 +1170,7 @@ int od_backend_connect_cancel(od_server_t *server, od_rule_storage_t *storage,
 	 * A timeout/reset cannot prove PostgreSQL processed the packet
 	 */
 	machine_msg_t *response =
-		machine_read(server->io.io, 1, cancel_timeout);
+		mm_io_read_msg(server->io.io, 1, cancel_timeout);
 	if (response != NULL) {
 		machine_msg_free(response);
 		return NOT_OK_RESPONSE;

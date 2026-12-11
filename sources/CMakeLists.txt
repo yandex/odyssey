@@ -29,7 +29,6 @@ set(od_src
     machinarium/clock.c
     machinarium/socket.c
     machinarium/file.c
-    machinarium/stat.c
     machinarium/context_stack.c
     machinarium/context.c
     machinarium/coroutine.c
@@ -59,10 +58,7 @@ set(od_src
     machinarium/close.c
     machinarium/connect.c
     machinarium/bind.c
-    machinarium/backtrace.c
     machinarium/cond.c
-    machinarium/read.c
-    machinarium/write.c
     machinarium/accept.c
     machinarium/ring_buffer.c
     machinarium/dns.c
@@ -185,6 +181,7 @@ if (BUILD_IO_URING)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBURING REQUIRED IMPORTED_TARGET liburing>=2.2)
     set(HAVE_IO_URING ON)
+    list(APPEND od_src machinarium/bio_socket_uring.c machinarium/uring_loop.c)
     set(od_libraries ${od_libraries} PkgConfig::LIBURING)
 endif()
 message(STATUS "io_uring support: ${HAVE_IO_URING}")
@@ -549,7 +546,9 @@ set(od_test_src
     tests/machinarium/test_readahead_zpq.c
     tests/machinarium/test_ring_buffer.c
     tests/machinarium/test_tls0.c
+    tests/machinarium/test_tls_socket_bio.c
     tests/machinarium/test_tls_verify_error.c
+    tests/machinarium/test_tls_handshake_peer_close.c
     tests/machinarium/test_tls_cache.c
     tests/machinarium/test_tls_unix_socket.c
     tests/machinarium/test_tls_unix_socket_no_msg.c

@@ -296,7 +296,17 @@ static ssize_t mm_bio_buf_read(mm_bio_t *bio, void *buf, size_t size)
 			}
 			r->head = 0;
 			r->tail = (size_t)rc;
-			continue;
+			/*
+			 * a short refill means the transport has no
+			 * more data readily available: serve the
+			 * request and return instead of probing the
+			 * transport again
+			 */
+			size_t n = (size_t)rc < left ? (size_t)rc : left;
+			memcpy(s + consumed, base, n);
+			r->head += n;
+			consumed += n;
+			return (ssize_t)consumed;
 		}
 
 		/*
@@ -304,7 +314,7 @@ static ssize_t mm_bio_buf_read(mm_bio_t *bio, void *buf, size_t size)
 		 * a full buffer: read the block-aligned bulk directly
 		 * into the user buffer to avoid an extra copy (glibc
 		 * _IO_file_xsgetn), the unaligned tail is captured by
-		 * the refill on the next iteration
+		 * the caller's next read
 		 */
 		size_t bulk = left - (left % r->cap);
 		ssize_t rc = mm_bio_read(bio->next, s + consumed, bulk);
@@ -312,7 +322,13 @@ static ssize_t mm_bio_buf_read(mm_bio_t *bio, void *buf, size_t size)
 			/* stalled (eagain), eof or error */
 			return consumed > 0 ? (ssize_t)consumed : rc;
 		}
+		/*
+		 * a short read means the transport has no more data
+		 * readily available: return what we got instead of
+		 * probing the transport again
+		 */
 		consumed += (size_t)rc;
+		return (ssize_t)consumed;
 	}
 
 	return (ssize_t)consumed;
@@ -425,6 +441,109 @@ const mm_bio_methods_t mm_bio_buf_methods = {
 	.error = mm_bio_buf_error,
 	.free = mm_bio_buf_free,
 };
+
+struct iovec mm_io_buf_peek(mm_io_t *io)
+{
+	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
+	if (slot->methods == NULL) {
+		struct iovec empty = { NULL, 0 };
+		return empty;
+	}
+
+	mm_bio_buf_state_t *bs = slot->state;
+	mm_bio_buf_area_t *r = &bs->r;
+
+	struct iovec vec;
+	vec.iov_base = r->base + r->head;
+	vec.iov_len = r->tail - r->head;
+	return vec;
+}
+
+void mm_io_buf_peek_commit(mm_io_t *io, size_t size)
+{
+	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
+	if (slot->methods == NULL) {
+		return;
+	}
+
+	mm_bio_buf_state_t *bs = slot->state;
+	mm_bio_buf_area_t *r = &bs->r;
+
+	assert(size <= r->tail - r->head);
+	area_commit(r, size);
+}
+
+ssize_t mm_io_buf_try_refill(mm_io_t *io)
+{
+	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
+	if (slot->methods == NULL) {
+		mm_errno_set(EINVAL);
+		return -1;
+	}
+
+	mm_bio_buf_state_t *bs = slot->state;
+	mm_bio_buf_area_t *r = &bs->r;
+
+	if (r->cap == 0) {
+		/* the read side is not buffered, nothing to pull into */
+		mm_errno_set(EAGAIN);
+		return -1;
+	}
+
+	size_t have = r->tail - r->head;
+	if (have == 0) {
+		/* fully consumed: restart from the base, same as the
+		 * underflow refill in mm_bio_buf_read */
+		r->head = 0;
+		r->tail = 0;
+	} else if (r->head > 0) {
+		/*
+		 * reclaim the consumed front space so the appended
+		 * bytes extend the contiguous run
+		 */
+		memmove(r->base, r->base + r->head, have);
+		r->head = 0;
+		r->tail = have;
+	}
+
+	size_t free_size = r->cap - r->tail;
+	if (free_size == 0) {
+		/* the buffered bytes occupy the whole area */
+		mm_errno_set(ENOBUFS);
+		return -1;
+	}
+
+	mm_errno_set(0);
+	ssize_t rc = mm_bio_read(slot->next, r->base + r->tail, free_size);
+	if (rc > 0) {
+		r->tail += (size_t)rc;
+		return rc;
+	}
+	if (rc == 0) {
+		/* eof from the lower layer */
+		return 0;
+	}
+	if (mm_errno_get() == 0) {
+		/* the layer failed without setting an errno */
+		mm_errno_set(EAGAIN);
+	}
+	/* stall or error */
+	return -1;
+}
+
+/*
+ * Read pending of the stack below the buf layer: the bytes the
+ * transport already holds (the kernel socket buffer, the pending
+ * TLS records), as opposed to the bytes buffered in the read area.
+ */
+int mm_io_buf_below_pending(mm_io_t *io)
+{
+	mm_bio_t *slot = &io->bio_slots[MM_BIO_BUF];
+	if (slot->methods == NULL) {
+		return mm_bio_read_pending(io->bio);
+	}
+	return mm_bio_read_pending(slot->next);
+}
 
 int mm_bio_buf_attach(mm_io_t *io, size_t write_size, size_t read_size)
 {

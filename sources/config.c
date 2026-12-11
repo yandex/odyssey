@@ -12,6 +12,7 @@
 #include <sys/un.h>
 
 #include <machinarium/machinarium.h>
+#include <machinarium/io_method.h>
 
 #include <status.h>
 #include <types.h>
@@ -21,6 +22,8 @@
 #include <od_memory.h>
 #include <util.h>
 #include <duration.h>
+
+#define BUFFER_DEFAULT 8192
 
 void od_config_init(od_config_t *config)
 {
@@ -61,8 +64,9 @@ void od_config_init(od_config_t *config)
 	config->log_syslog_ident = NULL;
 	config->log_syslog_facility = NULL;
 
-	config->readahead = sysconf(_SC_PAGESIZE);
-	config->writebuf = 8192;
+	config->io_method = MM_IO_METHOD_DEFAULT;
+	config->readahead = BUFFER_DEFAULT;
+	config->writebuf = BUFFER_DEFAULT;
 	config->nodelay = 1;
 	config->disable_nolinger = 0;
 
@@ -85,7 +89,7 @@ void od_config_init(od_config_t *config)
 	config->cache_msg_gc_size = 0;
 	config->cache_msg_gc_count = 1024;
 	config->coroutine_stack_size = 16;
-	config->system_coroutine_stack_size = 32;
+	config->system_coroutine_stack_size = 64;
 	config->hba_file = NULL;
 	config->max_sigterms_to_die = 3;
 	config->group_checker_interval_ms = 7000; /* 7 seconds */
@@ -113,9 +117,21 @@ void od_config_init(od_config_t *config)
 
 	memset(&config->soft_oom, 0, sizeof(config->soft_oom));
 	config->soft_oom.check_interval_ms = 1000;
-	config->soft_oom.drop.enabled = 0;
-	config->soft_oom.drop.max_rate = 3;
-	config->soft_oom.drop.signal = SIGTERM;
+	config->soft_oom.drop.process_enabled = 0;
+	config->soft_oom.drop.process_max_rate = 3;
+	config->soft_oom.drop.process_signal = SIGTERM;
+	config->soft_oom.drop.client_percent = 10;
+	config->soft_oom.drop.client_max_count = 10;
+	config->soft_oom.psi.enabled = 0;
+	config->soft_oom.psi.threshold_percent = 0;
+	config->soft_oom.io.enabled = 0;
+	config->soft_oom.io.threshold_percent = 0;
+	config->soft_oom.reclaim.enabled = 0;
+	config->soft_oom.reclaim.window_ms = 0;
+	config->soft_oom.kswapd.enabled = 0;
+	config->soft_oom.kswapd.threshold_percent = 0;
+	config->soft_oom.kswapd.window_ms = 15 * 1000;
+	config->soft_oom.require_all = 0;
 
 	memset(&config->query_parsing, 0, sizeof(config->query_parsing));
 	config->query_parsing.mem_limit_bytes = 5 * 1024 * 1024;
@@ -296,6 +312,12 @@ int od_config_validate(od_config_t *config, od_logger_t *logger)
 
 	if (config->coroutine_stack_size < 4) {
 		od_error(logger, NULL, NULL, "bad coroutine_stack_size number");
+		return -1;
+	}
+
+	if (config->readahead < 0) {
+		od_error(logger, NULL, NULL,
+			 "bad readahead number, zero means one system page");
 		return -1;
 	}
 
@@ -522,6 +544,8 @@ static const od_config_field_t od_config_fields[] = {
 	  offsetof(od_config_t, enable_online_restart_feature), 0 },
 	{ "bindwith_reuseport", OD_CONFIG_FIELD_BOOL,
 	  offsetof(od_config_t, bindwith_reuseport), 0 },
+	{ "io_method", OD_CONFIG_FIELD_IO_METHOD,
+	  offsetof(od_config_t, io_method), 0 },
 	{ "readahead", OD_CONFIG_FIELD_INT, offsetof(od_config_t, readahead),
 	  0 },
 	{ "writebuf", OD_CONFIG_FIELD_INT, offsetof(od_config_t, writebuf), 0 },
@@ -743,6 +767,12 @@ int od_config_field_format(const od_config_field_t *field, const char *value,
 	case OD_CONFIG_FIELD_STRING_INLINE:
 		return od_config_field_format_string(field->key, value, buf,
 						     size);
+	case OD_CONFIG_FIELD_IO_METHOD:
+		if (mm_io_method_parse(value) == MM_IO_METHOD_UNDEF) {
+			return -1;
+		}
+		return od_config_field_format_string(field->key, value, buf,
+						     size);
 	default:
 		return -1;
 	}
@@ -784,6 +814,10 @@ void od_config_field_value(od_config_t *config, const od_config_field_t *field,
 	case OD_CONFIG_FIELD_STRING_INLINE:
 		od_snprintf(buf, size, "%s",
 			    at[0] ? at : OD_CONFIG_FIELD_NOT_SET);
+		break;
+	case OD_CONFIG_FIELD_IO_METHOD:
+		od_snprintf(buf, size, "%s",
+			    mm_io_method_name(*(mm_io_method_t *)at));
 		break;
 	default:
 		od_snprintf(buf, size, "%s", OD_CONFIG_FIELD_NOT_SET);
@@ -874,6 +908,8 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 	       config->log_queue_depth);
 	od_log(logger, NULL, NULL, "stats_interval          %d",
 	       config->stats_interval);
+	od_log(logger, NULL, NULL, "io_method               %s",
+	       mm_io_method_name(config->io_method));
 	od_log(logger, NULL, NULL, "readahead               %d",
 	       config->readahead);
 	od_log(logger, NULL, NULL, "writebuf                %d",
@@ -987,18 +1023,56 @@ void od_config_print(od_config_t *config, od_logger_t *logger)
 		       config->conn_drop_options.interval_ms);
 	}
 
-	if (config->soft_oom.enabled) {
-		od_log(logger, NULL, NULL,
-		       "soft_oom: check '%s' every %dms with limit %" PRIu64
-		       " bytes",
-		       config->soft_oom.process,
-		       config->soft_oom.check_interval_ms,
-		       config->soft_oom.limit_bytes);
-		if (config->soft_oom.drop.enabled) {
+	if (od_config_soft_oom_is_enabled(&config->soft_oom)) {
+		if (config->soft_oom.limit_bytes > 0) {
 			od_log(logger, NULL, NULL,
-			       "soft_oom drop: signal %d, max_rate %d",
-			       config->soft_oom.drop.signal,
-			       config->soft_oom.drop.max_rate);
+			       "soft_oom: check '%s' every %dms with limit %" PRIu64
+			       " bytes",
+			       config->soft_oom.process,
+			       config->soft_oom.check_interval_ms,
+			       config->soft_oom.limit_bytes);
+		} else {
+			od_log(logger, NULL, NULL,
+			       "soft_oom: check '%s' every %dms, no memory limit",
+			       config->soft_oom.process,
+			       config->soft_oom.check_interval_ms);
+		}
+		if (config->soft_oom.drop.process_enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom process drop: signal %d, max_rate %d",
+			       config->soft_oom.drop.process_signal,
+			       config->soft_oom.drop.process_max_rate);
+		}
+		if (config->soft_oom.drop.client_percent > 0) {
+			od_log(logger, NULL, NULL,
+			       "soft oom client drop: percent %d, max_count %d",
+			       config->soft_oom.drop.client_percent,
+			       config->soft_oom.drop.client_max_count);
+		}
+		if (config->soft_oom.psi.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom psi: threshold %d%% of 'full avg10'",
+			       config->soft_oom.psi.threshold_percent);
+		}
+		if (config->soft_oom.io.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom io: threshold %d%% of 'full avg10'",
+			       config->soft_oom.io.threshold_percent);
+		}
+		if (config->soft_oom.reclaim.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom reclaim: pgscan window %dms",
+			       (int)config->soft_oom.reclaim.window_ms);
+		}
+		if (config->soft_oom.kswapd.enabled) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom kswapd: threshold %d%%, window %dms",
+			       config->soft_oom.kswapd.threshold_percent,
+			       (int)config->soft_oom.kswapd.window_ms);
+		}
+		if (config->soft_oom.require_all) {
+			od_log(logger, NULL, NULL,
+			       "soft_oom mode: all criteria are required");
 		}
 	} else {
 		od_log(logger, NULL, NULL, "soft_oom:         DISABLED");

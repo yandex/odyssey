@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <sys/uio.h>
 
+#include <machinarium/build.h>
 #include <machinarium/machinarium.h>
 #include <machinarium/io.h>
 
@@ -42,6 +43,9 @@ struct mm_bio_methods {
 };
 
 extern const mm_bio_methods_t mm_bio_socket_methods;
+#ifdef HAVE_IO_URING
+extern const mm_bio_methods_t mm_bio_socket_uring_methods;
+#endif
 extern const mm_bio_methods_t mm_bio_tls_methods;
 extern const mm_bio_methods_t mm_bio_zpq_methods;
 extern const mm_bio_methods_t mm_bio_buf_methods;

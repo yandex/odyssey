@@ -79,6 +79,7 @@ typedef struct od_cfg_global {
 	od_cfg_bool_field_t disable_nolinger;
 	od_cfg_bool_field_t log_general_stats_prom;
 	od_cfg_bool_field_t log_route_stats_prom;
+	od_cfg_bool_field_t replication_proxy;
 	od_cfg_bool_field_t replication_proxy_phys;
 	od_cfg_bool_field_t replication_proxy_logic;
 	od_cfg_bool_field_t ignore_cancel;
@@ -88,6 +89,7 @@ typedef struct od_cfg_global {
 	od_cfg_string_field_t unix_socket_mode;
 	od_cfg_string_field_t locks_dir;
 	od_cfg_string_field_t external_auth_socket_path;
+	od_cfg_string_field_t io_method;
 	od_cfg_string_field_t availability_zone;
 	od_cfg_string_field_t log_file;
 	od_cfg_string_field_t log_format;
@@ -237,8 +239,10 @@ typedef struct od_cfg_shared_pool {
 } od_cfg_shared_pool_t;
 
 typedef struct od_cfg_soft_oom_drop {
-	od_cfg_string_field_t signal;
-	od_cfg_int_field_t max_rate;
+	od_cfg_string_field_t process_signal;
+	od_cfg_int_field_t process_max_rate;
+	od_cfg_int_field_t client_percent;
+	od_cfg_int_field_t client_max_count;
 } od_cfg_soft_oom_drop_t;
 
 typedef struct od_cfg_soft_oom {
@@ -247,6 +251,20 @@ typedef struct od_cfg_soft_oom {
 	od_cfg_u64_field_t check_interval_ms;
 
 	od_cfg_soft_oom_drop_t drop;
+
+	/* PSI memory pressure criterion, "full avg10" threshold in percent */
+	od_cfg_int_field_t psi_threshold;
+	/* PSI io pressure criterion, "full avg10" threshold in percent */
+	od_cfg_int_field_t io_threshold;
+	/* pgscan (kernel reclaim) criterion, fire window in milliseconds */
+	od_cfg_u64_field_t reclaim_window_ms;
+	/* kswapd cpu usage criterion, average threshold in percent */
+	od_cfg_int_field_t kswapd_threshold;
+	/* kswapd cpu usage averaging window in milliseconds */
+	od_cfg_u64_field_t kswapd_window_ms;
+	/* "oneof" (default) - any fired criterion is enough (OR),
+	 * "all" - all enabled criteria must fire (AND) */
+	od_cfg_string_field_t activation_mode;
 } od_cfg_soft_oom_t;
 
 typedef enum {

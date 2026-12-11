@@ -16,6 +16,7 @@
 #include <affinity.h>
 #include <logger.h>
 #include <common_const.h>
+#include <machinarium/io_method.h>
 
 #ifdef LDAP_FOUND
 #define LDAP_MIN_COROUTINE_STACK_SIZE 16
@@ -53,18 +54,62 @@ struct od_config_conn_drop_options {
 };
 
 struct od_config_soft_oom_drop {
+	int process_enabled;
+	int process_signal;
+	int process_max_rate;
+	int client_percent;
+	int client_max_count;
+};
+
+struct od_config_soft_oom_psi {
 	int enabled;
-	int signal;
-	int max_rate;
+	/* threshold for "full avg10" from /proc/pressure/memory, percent */
+	int threshold_percent;
+};
+
+struct od_config_soft_oom_io {
+	int enabled;
+	/* threshold for "full avg10" from /proc/pressure/io, percent */
+	int threshold_percent;
+};
+
+struct od_config_soft_oom_reclaim {
+	int enabled;
+	/* fire while pgscan counter grows within this window, milliseconds */
+	int64_t window_ms;
+};
+
+struct od_config_soft_oom_kswapd {
+	int enabled;
+	/* average kswapd cpu usage threshold, percent */
+	int threshold_percent;
+	/* averaging window in milliseconds */
+	int64_t window_ms;
 };
 
 struct od_config_soft_oom {
-	int enabled;
 	uint64_t limit_bytes;
 	char process[256];
 	int check_interval_ms;
 	od_config_soft_oom_drop_t drop;
+	od_config_soft_oom_psi_t psi;
+	od_config_soft_oom_io_t io;
+	od_config_soft_oom_reclaim_t reclaim;
+	od_config_soft_oom_kswapd_t kswapd;
+	/*
+	 * 0 - soft oom is active when any enabled criterion fires (OR),
+	 * 1 - soft oom is active when all enabled criteria fire (AND)
+	 */
+	int require_all;
 };
+
+static inline int
+od_config_soft_oom_is_enabled(const od_config_soft_oom_t *soft_oom)
+{
+	return soft_oom->limit_bytes > 0 || soft_oom->psi.enabled ||
+	       soft_oom->io.enabled || soft_oom->reclaim.enabled ||
+	       soft_oom->kswapd.enabled;
+}
 
 typedef enum {
 	OD_CONFIG_QUERY_PARSING_MODE_DISABLED,
@@ -125,6 +170,7 @@ struct od_config {
 	od_config_conn_drop_options_t conn_drop_options;
 	int bindwith_reuseport;
 	/*                         */
+	mm_io_method_t io_method;
 	int readahead;
 	int writebuf;
 	int nodelay;
@@ -234,6 +280,7 @@ typedef enum {
 	OD_CONFIG_FIELD_BOOL,
 	OD_CONFIG_FIELD_STRING,
 	OD_CONFIG_FIELD_STRING_INLINE,
+	OD_CONFIG_FIELD_IO_METHOD,
 } od_config_field_type_t;
 
 typedef struct {

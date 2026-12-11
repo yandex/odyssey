@@ -46,19 +46,16 @@
 #include <log_sampling.h>
 #include <server.h>
 
-static inline od_frontend_status_t writebuf_enable(od_client_t *client)
+static inline od_frontend_status_t buf_enable(od_client_t *client,
+					      int write_size)
 {
 	od_instance_t *instance = client->global->instance;
-	if (instance->config.writebuf <= 0) {
-		return OD_OK;
-	}
 
-	int rc = mm_io_buf_enable(client->io.io,
-				  (size_t)instance->config.writebuf,
-				  0 /* readahead is not wired yet */);
+	int rc = od_readahead_enable(&client->io, write_size,
+				     instance->config.readahead);
 	if (rc != 0) {
 		od_error(&instance->logger, client, NULL,
-			 "failed to enable write buffer: %s",
+			 "failed to enable the connection buffers: %s",
 			 strerror(machine_errno()));
 		return machine_errno() == ENOMEM ? OD_EOOM : OD_ECLIENT_WRITE;
 	}
@@ -75,9 +72,28 @@ static inline void od_frontend_close(od_client_t *client)
 	if (client->source != NULL) {
 		atomic_fetch_sub(&client->source->clients, 1);
 	}
+	/*
+	 * mm_io_close() flushes the buffered layers best-effort: bytes
+	 * that reached the kernel socket buffer are delivered by tcp
+	 * after the close, the write area tail is discarded on a
+	 * stall - a stalled peer must not hold the coroutine until
+	 * the tcp teardown
+	 */
 	od_io_close(&client->io);
 	od_client_free(client);
 }
+
+/*
+ * the final messages written right before the connection is closed
+ * (FATAL on a graceful shutdown, an idle timeout drop, protocol
+ * errors, etc.) and the flush before a blocking read get a bounded
+ * write window: a client that stopped reading does not take them
+ * anyway and the coroutine must not hang on the write.  The write
+ * area tail is flushed best-effort by mm_io_close() on the close,
+ * the bytes that reached the kernel socket buffer are delivered by
+ * tcp after it
+ */
+#define OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS 1000
 
 int od_frontend_error(od_client_t *client, char *code, char *fmt, ...)
 {
@@ -89,7 +105,7 @@ int od_frontend_error(od_client_t *client, char *code, char *fmt, ...)
 	if (msg == NULL) {
 		return -1;
 	}
-	return od_write(&client->io, msg);
+	return od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 int od_frontend_fatal_no_startup(mm_io_t *io, char *code, char *fmt, ...)
@@ -103,7 +119,7 @@ int od_frontend_fatal_no_startup(mm_io_t *io, char *code, char *fmt, ...)
 		return -1;
 	}
 
-	return machine_write(io, msg, UINT32_MAX);
+	return mm_io_write_msg(io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 int od_frontend_fatal(od_client_t *client, char *code, char *fmt, ...)
@@ -116,7 +132,7 @@ int od_frontend_fatal(od_client_t *client, char *code, char *fmt, ...)
 	if (msg == NULL) {
 		return -1;
 	}
-	return od_write(&client->io, msg);
+	return od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 int od_frontend_fatal_detailed(od_client_t *client, const char *code,
@@ -132,7 +148,7 @@ int od_frontend_fatal_detailed(od_client_t *client, const char *code,
 	if (msg == NULL) {
 		return -1;
 	}
-	return od_write(&client->io, msg);
+	return od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 static inline int od_frontend_error_fwd(od_client_t *client)
@@ -164,7 +180,7 @@ static inline int od_frontend_error_fwd(od_client_t *client)
 	if (msg == NULL) {
 		return -1;
 	}
-	return od_write(&client->io, msg);
+	return od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 static inline bool
@@ -295,7 +311,7 @@ static int send_negotiate(od_client_t *client)
 		return -1;
 	}
 
-	return od_write(&client->io, msg);
+	return od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS);
 }
 
 static int reject_unsupported_request(od_client_t *client)
@@ -309,7 +325,8 @@ static int reject_unsupported_request(od_client_t *client)
 
 	*(uint8_t *)machine_msg_data(msg) = 'N';
 
-	if (od_write(&client->io, msg) == -1) {
+	if (od_write2(&client->io, msg, OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS) ==
+	    -1) {
 		od_error(&instance->logger, client, NULL, "write error: %s",
 			 od_io_error(&client->io));
 		return -1;
@@ -331,8 +348,25 @@ static int od_frontend_startup(od_client_t *client)
 
 		rc = read_and_parse_startup(client, &parse_rc);
 		if (rc == -1) {
+			/*
+			 * like postgres, reply with a fatal error instead of
+			 * silently closing the connection
+			 */
 			if (parse_rc == KIWI_STARTUP_INVALID_MAJOR_ERROR) {
 				reject_unsupported_proto_version(client);
+			} else if (parse_rc ==
+				   KIWI_STARTUP_READ_OPTIONS_ERROR) {
+				od_frontend_fatal_detailed(
+					client, KIWI_SYNTAX_ERROR, "",
+					"Try \"postgres --help\" for more information.",
+					"invalid command-line argument for server process");
+			} else if (parse_rc ==
+				   KIWI_STARTUP_READ_NO_USER_ERROR) {
+				od_frontend_fatal_detailed(
+					client,
+					KIWI_INVALID_AUTHORIZATION_SPECIFICATION,
+					"", "",
+					"no PostgreSQL user name specified in startup packet");
 			}
 			goto error;
 		}
@@ -615,6 +649,14 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 		/* connect to server, if necessary */
 		if (od_backend_not_connected(server)) {
 			int rc;
+			if (storage->storage_type == OD_RULE_STORAGE_REMOTE &&
+			    od_global_is_in_soft_oom(client->global)) {
+				od_error(
+					&instance->logger, client, server,
+					"drop connection due to soft oom: server connect rejected");
+				return OD_ESERVER_SOFT_OOM;
+			}
+
 			atomic_fetch_add(&router->servers_routing, 1);
 
 			od_assert(client->source != NULL);
@@ -1283,6 +1325,14 @@ static inline od_frontend_status_t od_frontend_setup(od_client_t *client)
 
 static inline od_frontend_status_t od_frontend_local_setup(od_client_t *client)
 {
+	od_instance_t *instance = client->global->instance;
+
+	od_frontend_status_t buf_status =
+		buf_enable(client, instance->config.writebuf);
+	if (buf_status != OD_OK) {
+		return buf_status;
+	}
+
 	machine_msg_t *stream;
 	stream = machine_msg_create(0);
 
@@ -1613,6 +1663,19 @@ static od_frontend_status_t od_frontend_local(od_client_t *client)
 	od_frontend_status_t status;
 
 	for (;;) {
+		/*
+		 * Main flush point: the previous iteration's response
+		 * (and the setup greeting on the first iteration) is
+		 * pushed out here, before blocking on the next read,
+		 * same as in od_frontend_remote.  The flush window is
+		 * bounded: a console client that stopped reading must
+		 * not hold the coroutine
+		 */
+		if (od_io_flush(&client->io,
+				OD_FRONTEND_FINAL_WRITE_TIMEOUT_MS) == -1) {
+			return OD_ECLIENT_WRITE;
+		}
+
 		machine_msg_t *msg = NULL;
 		for (;;) {
 			/* local server is always null */
@@ -2668,6 +2731,14 @@ od_frontend_replication_proxy_attach(od_client_t *client,
 {
 	od_instance_t *instance = client->global->instance;
 
+	if (storage->storage_type == OD_RULE_STORAGE_REMOTE &&
+	    od_global_is_in_soft_oom(client->global)) {
+		od_error(
+			&instance->logger, client, NULL,
+			"drop connection due to soft oom: server connect rejected");
+		return OD_ESERVER_SOFT_OOM;
+	}
+
 	char addr[256];
 	od_address_to_str(&endpoint->address, addr, sizeof(addr) - 1);
 
@@ -2764,7 +2835,7 @@ static void od_frontend_replication_proxy_pipe(void *arg_)
 			break;
 		}
 
-		ssize_t rc = machine_read_raw(src, buf, sizeof(buf));
+		ssize_t rc = mm_io_read(src, buf, sizeof(buf));
 		if (rc == 0) {
 			/* eof */
 			status = is_client_to_server ? OD_ECLIENT_READ :
@@ -2793,7 +2864,7 @@ static void od_frontend_replication_proxy_pipe(void *arg_)
 		size_t left = (size_t)rc;
 		char *pos = buf;
 		while (left > 0) {
-			rc = machine_write_raw(dst, pos, left, NULL);
+			rc = mm_io_write(dst, pos, left, NULL);
 			if (rc > 0) {
 				pos += rc;
 				left -= (size_t)rc;
@@ -2987,9 +3058,14 @@ static void od_frontend_replication_proxy(od_client_t *client)
 	od_rules_storage_unref(storage);
 
 	if (status != OD_OK) {
-		od_frontend_fatal(
-			client, KIWI_CONNECTION_FAILURE,
-			"failed to connect to remote server for replication connection");
+		if (status == OD_ESERVER_SOFT_OOM) {
+			od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
+					  "soft out of memory");
+		} else {
+			od_frontend_fatal(
+				client, KIWI_CONNECTION_FAILURE,
+				"failed to connect to remote server for replication connection");
+		}
 		goto done;
 	}
 
@@ -3096,16 +3172,18 @@ static od_frontend_status_t process_server_async(od_client_t *client,
 
 static od_frontend_status_t od_frontend_remote(od_client_t *client)
 {
-	if (client->logical_rep || client->physical_rep) {
+	od_instance_t *instance = client->global->instance;
+	int repl = client->logical_rep || client->physical_rep;
+
+	int write_size = repl ? 0 : instance->config.writebuf;
+	od_frontend_status_t buf_status = buf_enable(client, write_size);
+	if (buf_status != OD_OK) {
+		return buf_status;
+	}
+
+	if (repl) {
 		return od_frontend_remote_replication(client);
 	}
-
-	od_frontend_status_t wb_status = writebuf_enable(client);
-	if (wb_status != OD_OK) {
-		return wb_status;
-	}
-
-	od_instance_t *instance = client->global->instance;
 
 	while (1) {
 		od_frontend_status_t status =
@@ -3322,6 +3400,13 @@ static void od_frontend_cleanup(od_client_t *client,
 		if (client->server) {
 			od_router_close(router, client);
 		}
+		break;
+
+	case OD_ESERVER_SOFT_OOM:
+		od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
+				  "soft out of memory");
+		od_frontend_on_client_disconnect(status, client,
+						 1 /* force server close */);
 		break;
 
 	case OD_ESERVER_OOM:
@@ -3889,17 +3974,14 @@ void od_frontend(void *arg)
 				  "host based authentication rejected");
 	}
 
-	uint64_t used_memory = 0;
 	od_rule_storage_type_t storage_type =
 		client->route->rule->storage->storage_type;
 	if (storage_type == OD_RULE_STORAGE_REMOTE &&
-	    od_global_is_in_soft_oom(global, &used_memory)) {
+	    od_global_is_in_soft_oom(global)) {
 		od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
 				  "soft out of memory");
 		od_error(&instance->logger, client, NULL,
-			 "drop connection due to soft oom (usage is %" PRIu64
-			 " KB)",
-			 used_memory / 1024);
+			 "drop connection due to soft oom");
 		rc = NOT_OK_RESPONSE;
 	}
 

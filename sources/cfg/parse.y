@@ -185,6 +185,7 @@
 %token DISABLE_NOLINGER "disable_nolinger"
 %token LOG_GENERAL_STATS_PROM "log_general_stats_prom"
 %token LOG_ROUTE_STATS_PROM "log_route_stats_prom"
+%token REPLICATION_PROXY "replication_proxy"
 %token REPLICATION_PROXY_PHYS "replication_proxy_phys"
 %token REPLICATION_PROXY_LOGIC "replication_proxy_logic"
 %token PID_FILE "pid_file"
@@ -207,6 +208,7 @@
 %token CLIENT_MAX_ROUTING "client_max_routing"
 %token ACCEPT_RATE_LIMIT "accept_rate_limit"
 %token SERVER_LOGIN_RETRY "server_login_retry"
+%token IO_METHOD "io_method"
 %token READAHEAD "readahead"
 %token WRITEBUF "writebuf"
 %token KEEPALIVE "keepalive"
@@ -272,8 +274,16 @@
 %token SOFT_OOM_LIMIT "soft_oom_limit"
 %token SOFT_OOM_PROCESS "soft_oom_process"
 %token SOFT_OOM_CHECK_INTERVAL_MS "soft_oom_check_interval_ms"
-%token SOFT_OOM_DROP_SIGNAL "soft_oom_drop_signal"
-%token SOFT_OOM_DROP_MAX_RATE "soft_oom_drop_max_rate"
+%token SOFT_OOM_PROCESS_DROP_SIGNAL "soft_oom_process_drop_signal"
+%token SOFT_OOM_PROCESS_DROP_MAX_RATE "soft_oom_process_drop_max_rate"
+%token SOFT_OOM_CLIENT_DROP_PERCENT "soft_oom_client_drop_percent"
+%token SOFT_OOM_CLIENT_DROP_MAX_COUNT "soft_oom_client_drop_max_count"
+%token SOFT_OOM_PSI_THRESHOLD "soft_oom_psi_threshold"
+%token SOFT_OOM_IO_THRESHOLD "soft_oom_io_threshold"
+%token SOFT_OOM_RECLAIM_WINDOW_MS "soft_oom_reclaim_window_ms"
+%token SOFT_OOM_KSWAPD_THRESHOLD "soft_oom_kswapd_threshold"
+%token SOFT_OOM_KSWAPD_WINDOW_MS "soft_oom_kswapd_window_ms"
+%token SOFT_OOM_ACTIVATION_MODE "soft_oom_activation_mode"
 %token LDAP_ENDPOINT "ldap_endpoint"
 %token LDAP_SERVER "ldapserver"
 %token LDAP_PORT "ldapport"
@@ -604,6 +614,14 @@ top_item:
 							@1,
 							"log_route_stats_prom");
 		}
+	| REPLICATION_PROXY bool_value
+		{
+			od_cfg_set_bool(ctx->diags,
+					&ctx->model->global.replication_proxy,
+					$2,
+					@1,
+					"replication_proxy");
+		}
 	| REPLICATION_PROXY_PHYS bool_value
 		{
 			od_cfg_set_bool(ctx->diags,
@@ -793,6 +811,12 @@ top_item:
 						&$2, 1, 0, INT_MAX,
 						@1,
 						"server_login_retry");
+		}
+	| IO_METHOD string_value
+		{
+			od_cfg_set_string(ctx->diags, &ctx->model->global.io_method,
+					  $2, @1, "io_method");
+			$2 = NULL;
 		}
 	| READAHEAD size_value
 		{
@@ -1113,23 +1137,93 @@ top_item:
 									@1,
 									"soft_oom_check_interval_ms");
 		}
-	| SOFT_OOM_DROP_SIGNAL string_value
+	| SOFT_OOM_PROCESS_DROP_SIGNAL string_value
 		{
 			od_cfg_set_string(ctx->diags,
-							  &ctx->model->soft_oom.drop.signal,
+							  &ctx->model->soft_oom.drop.process_signal,
 							  $2,
 							  @1,
-							  "soft_oom_drop_signal");
+							  "soft_oom_process_drop_signal");
 			$2 = NULL;
 		}
-	| SOFT_OOM_DROP_MAX_RATE int_value
+	| SOFT_OOM_PROCESS_DROP_MAX_RATE int_value
 		{
 			od_cfg_set_int_range_from_i64(ctx->diags,
-									&ctx->model->soft_oom.drop.max_rate,
+									&ctx->model->soft_oom.drop.process_max_rate,
 									$2,
 									0, INT_MAX,
 									@1,
-									"soft_oom_drop_max_rate");
+									"soft_oom_process_drop_max_rate");
+		}
+	| SOFT_OOM_CLIENT_DROP_PERCENT int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+									&ctx->model->soft_oom.drop.client_percent,
+									$2,
+									0, 100,
+									@1,
+									"soft_oom_client_drop_percent");
+		}
+	| SOFT_OOM_CLIENT_DROP_MAX_COUNT int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.drop.client_max_count,
+										$2,
+										0, INT_MAX,
+										@1,
+										"soft_oom_client_drop_max_count");
+		}
+	| SOFT_OOM_PSI_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.psi_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_psi_threshold");
+		}
+	| SOFT_OOM_IO_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.io_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_io_threshold");
+		}
+	| SOFT_OOM_RECLAIM_WINDOW_MS time_value
+		{
+			od_cfg_set_time_u64_ms(ctx->diags,
+									&ctx->model->soft_oom.reclaim_window_ms,
+									&$2, 1, 0, INT_MAX,
+									@1,
+									"soft_oom_reclaim_window_ms");
+		}
+	| SOFT_OOM_KSWAPD_THRESHOLD int_value
+		{
+			od_cfg_set_int_range_from_i64(ctx->diags,
+										&ctx->model->soft_oom.kswapd_threshold,
+										$2,
+										1, 100,
+										@1,
+										"soft_oom_kswapd_threshold");
+		}
+	| SOFT_OOM_KSWAPD_WINDOW_MS time_value
+		{
+			od_cfg_set_time_u64_ms(ctx->diags,
+									&ctx->model->soft_oom.kswapd_window_ms,
+									&$2, 1, 0, INT_MAX,
+									@1,
+									"soft_oom_kswapd_window_ms");
+		}
+	| SOFT_OOM_ACTIVATION_MODE string_value
+		{
+			od_cfg_set_string(ctx->diags,
+							  &ctx->model->soft_oom.activation_mode,
+							  $2,
+							  @1,
+							  "soft_oom_activation_mode");
+			$2 = NULL;
 		}
 	| QUERY_PARSING_MODE DISABLED
 		{

@@ -8,6 +8,7 @@
 
 #include <regex.h>
 
+#include <machinarium/io_method.h>
 #include <machinarium/file.h>
 #include <machinarium/io.h>
 #include <machinarium/memory.h>
@@ -505,6 +506,16 @@ int convert_global(const od_cfg_global_t *cfg, od_config_t *config,
 	COPY_BOOL(cfg->disable_nolinger, config->disable_nolinger);
 	COPY_BOOL(cfg->log_general_stats_prom, config->log_general_stats_prom);
 	COPY_BOOL(cfg->log_route_stats_prom, config->log_route_stats_prom);
+	if (cfg->replication_proxy.seen.is_set) {
+		/*
+		 * 'replication_proxy' is a shorthand alias: it enables (or
+		 * disables) both proxy kinds at once.  The more specific
+		 * replication_proxy_phys/replication_proxy_logic options,
+		 * when set explicitly, override the alias below.
+		 */
+		config->replication_proxy_phys = cfg->replication_proxy.value;
+		config->replication_proxy_logic = cfg->replication_proxy.value;
+	}
 	COPY_BOOL(cfg->replication_proxy_phys, config->replication_proxy_phys);
 	COPY_BOOL(cfg->replication_proxy_logic,
 		  config->replication_proxy_logic);
@@ -625,6 +636,23 @@ int convert_global(const od_cfg_global_t *cfg, od_config_t *config,
 	COPY_STR(cfg->log_format, config->log_format, diags);
 	COPY_STR(cfg->log_syslog_ident, config->log_syslog_ident, diags);
 	COPY_STR(cfg->log_syslog_facility, config->log_syslog_facility, diags);
+
+	if (cfg->io_method.seen.is_set) {
+		char available[64];
+		mm_io_method_t method =
+			mm_io_method_parse(cfg->io_method.value);
+
+		if (method == MM_IO_METHOD_UNDEF) {
+			mm_io_method_available_names(available,
+						     sizeof(available));
+			od_cfg_diag_error(
+				diags, cfg->io_method.seen.location,
+				"invalid io_method '%s' (available: %s)",
+				cfg->io_method.value, available);
+			return -1;
+		}
+		config->io_method = method;
+	}
 
 	if (cfg->availability_zone.seen.is_set) {
 		const char *val = cfg->availability_zone.value;
@@ -1536,31 +1564,76 @@ static int convert_soft_oom(convert_ctx_t *ctx, const od_cfg_soft_oom_t *cfg)
 	od_cfg_diag_list_t *diags = ctx->diags;
 	od_config_soft_oom_t *soft_oom = &config->soft_oom;
 
-	if (!cfg->limit.seen.is_set) {
+	if (!cfg->limit.seen.is_set && !cfg->psi_threshold.seen.is_set &&
+	    !cfg->io_threshold.seen.is_set &&
+	    !cfg->reclaim_window_ms.seen.is_set &&
+	    !cfg->kswapd_threshold.seen.is_set) {
 		return 0;
 	}
 
 	COPY_INT(cfg->limit, soft_oom->limit_bytes);
 	COPY_U64(cfg->check_interval_ms, soft_oom->check_interval_ms);
 
-	soft_oom->enabled = 1;
+	if (cfg->psi_threshold.seen.is_set) {
+		soft_oom->psi.enabled = 1;
+		COPY_INT(cfg->psi_threshold, soft_oom->psi.threshold_percent);
+	}
 
-	if (cfg->drop.signal.seen.is_set || cfg->drop.max_rate.seen.is_set) {
-		soft_oom->drop.enabled = 1;
-		COPY_INT(cfg->drop.max_rate, soft_oom->drop.max_rate);
+	if (cfg->io_threshold.seen.is_set) {
+		soft_oom->io.enabled = 1;
+		COPY_INT(cfg->io_threshold, soft_oom->io.threshold_percent);
+	}
 
-		if (cfg->drop.signal.seen.is_set) {
-			soft_oom->drop.signal =
-				parse_signal(cfg->drop.signal.value);
-			if (soft_oom->drop.signal == -1) {
+	if (cfg->reclaim_window_ms.seen.is_set) {
+		soft_oom->reclaim.enabled = 1;
+		COPY_U64(cfg->reclaim_window_ms, soft_oom->reclaim.window_ms);
+	}
+
+	if (cfg->kswapd_threshold.seen.is_set) {
+		soft_oom->kswapd.enabled = 1;
+		COPY_INT(cfg->kswapd_threshold,
+			 soft_oom->kswapd.threshold_percent);
+	}
+
+	COPY_U64(cfg->kswapd_window_ms, soft_oom->kswapd.window_ms);
+
+	if (cfg->activation_mode.seen.is_set) {
+		if (strcasecmp(cfg->activation_mode.value, "all") == 0) {
+			soft_oom->require_all = 1;
+		} else if (strcasecmp(cfg->activation_mode.value, "oneof") ==
+			   0) {
+			soft_oom->require_all = 0;
+		} else {
+			od_cfg_diag_error(
+				diags, cfg->activation_mode.seen.location,
+				"soft_oom_activation_mode must be 'oneof' or 'all', got '%s'",
+				cfg->activation_mode.value);
+			goto error;
+		}
+	}
+
+	if (cfg->drop.process_signal.seen.is_set ||
+	    cfg->drop.process_max_rate.seen.is_set) {
+		soft_oom->drop.process_enabled = 1;
+		COPY_INT(cfg->drop.process_max_rate,
+			 soft_oom->drop.process_max_rate);
+
+		if (cfg->drop.process_signal.seen.is_set) {
+			soft_oom->drop.process_signal =
+				parse_signal(cfg->drop.process_signal.value);
+			if (soft_oom->drop.process_signal == -1) {
 				od_cfg_diag_error(
-					diags, cfg->drop.signal.seen.location,
+					diags,
+					cfg->drop.process_signal.seen.location,
 					"can't parse signal from '%s'",
-					cfg->drop.signal.value);
+					cfg->drop.process_signal.value);
 				goto error;
 			}
 		}
 	}
+
+	COPY_INT(cfg->drop.client_percent, soft_oom->drop.client_percent);
+	COPY_INT(cfg->drop.client_max_count, soft_oom->drop.client_max_count);
 
 	if (cfg->process.seen.is_set) {
 		size_t l = strlen(cfg->process.value);

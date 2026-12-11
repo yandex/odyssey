@@ -10,7 +10,6 @@ typedef enum {
 	OD_UNDEF,
 	OD_OK,
 	OD_SKIP,
-	OD_REPLACED,
 	OD_ATTACH,
 	OD_WAIT_SYNC,
 	OD_READ_FULL,
@@ -23,6 +22,7 @@ typedef enum {
 	OD_EATTACH_TOO_MANY_CONNECTIONS,
 	OD_EATTACH_TARGET_SESSION_ATTRS_MISMATCH,
 	OD_ESERVER_CONNECT,
+	OD_ESERVER_SOFT_OOM,
 	OD_ESERVER_READ,
 	OD_ESERVER_WRITE,
 	OD_ESERVER_READAHEAD_FULL,
@@ -50,8 +50,6 @@ static inline char *od_frontend_status_to_str(od_frontend_status_t status)
 		return "OD_OK";
 	case OD_SKIP:
 		return "OD_SKIP";
-	case OD_REPLACED:
-		return "OD_REPLACED";
 	case OD_ATTACH:
 		return "OD_ATTACH";
 	case OD_WAIT_SYNC:
@@ -74,6 +72,8 @@ static inline char *od_frontend_status_to_str(od_frontend_status_t status)
 		return "OD_EATTACH_TARGET_SESSION_ATTRS_MISMATCH";
 	case OD_ESERVER_CONNECT:
 		return "OD_ESERVER_CONNECT";
+	case OD_ESERVER_SOFT_OOM:
+		return "OD_ESERVER_SOFT_OOM";
 	case OD_ESERVER_READ:
 		return "OD_ESERVER_READ";
 	case OD_ESERVER_WRITE:
@@ -118,6 +118,7 @@ static const od_frontend_status_t od_frontend_status_errs[] = {
 	OD_EATTACH_TOO_MANY_CONNECTIONS,
 	OD_EATTACH_TARGET_SESSION_ATTRS_MISMATCH,
 	OD_ESERVER_CONNECT,
+	OD_ESERVER_SOFT_OOM,
 	OD_ESERVER_READ,
 	OD_ESERVER_WRITE,
 	OD_ESERVER_READAHEAD_FULL,

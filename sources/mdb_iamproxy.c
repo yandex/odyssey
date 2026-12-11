@@ -62,8 +62,8 @@ machine_msg_t *mdb_iamproxy_io_read(mm_io_t *io)
 
 	/* RECEIVE HEADER */
 	od_wait_event_start(OD_WAIT_AUTH_EXTERNAL);
-	header = machine_read(io, MDB_IAMPROXY_DEFAULT_HEADER_SIZE,
-			      MDB_IAMPROXY_DEFAULT_RECEIVING_HEADER_TIMEOUT);
+	header = mm_io_read_msg(io, MDB_IAMPROXY_DEFAULT_HEADER_SIZE,
+				MDB_IAMPROXY_DEFAULT_RECEIVING_HEADER_TIMEOUT);
 	if (header == NULL) {
 		od_wait_event_end(OD_WAIT_AUTH_EXTERNAL);
 		return NULL;
@@ -75,8 +75,8 @@ machine_msg_t *mdb_iamproxy_io_read(mm_io_t *io)
 		od_wait_event_end(OD_WAIT_AUTH_EXTERNAL);
 		return NULL;
 	}
-	msg = machine_read(io, body_size,
-			   MDB_IAMPROXY_DEFAULT_RECEIVING_BODY_TIMEOUT);
+	msg = mm_io_read_msg(io, body_size,
+			     MDB_IAMPROXY_DEFAULT_RECEIVING_BODY_TIMEOUT);
 	od_wait_event_end(OD_WAIT_AUTH_EXTERNAL);
 	if (msg == NULL) {
 		return NULL;
@@ -109,13 +109,13 @@ static int mdb_iamproxy_io_write(mm_io_t *io, const char *value,
 	put_header(machine_msg_data(header),
 		   body_size | ((uint64_t)version << 48));
 
-	if (machine_write(io, header, MDB_IAMPROXY_DEFAULT_SENDING_TIMEOUT) <
+	if (mm_io_write_msg(io, header, MDB_IAMPROXY_DEFAULT_SENDING_TIMEOUT) <
 	    0) {
 		machine_msg_free(msg);
 		return MDB_IAMPROXY_CONN_ERROR;
 	}
 
-	return machine_write(io, msg, MDB_IAMPROXY_DEFAULT_SENDING_TIMEOUT);
+	return mm_io_write_msg(io, msg, MDB_IAMPROXY_DEFAULT_SENDING_TIMEOUT);
 }
 
 int mdb_iamproxy_authenticate_user(char *username, char *token,

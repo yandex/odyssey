@@ -84,15 +84,15 @@ od_instance_t *od_global_get_instance(void)
 	return global->instance;
 }
 
-int od_global_is_in_soft_oom(od_global_t *global, uint64_t *used_memory)
+int od_global_is_in_soft_oom(od_global_t *global)
 {
 	od_config_t *config = &global->instance->config;
 
-	if (!config->soft_oom.enabled) {
+	if (!od_config_soft_oom_is_enabled(&config->soft_oom)) {
 		return 0;
 	}
 
-	return od_soft_oom_is_in_soft_oom(&global->soft_oom, used_memory);
+	return od_soft_oom_is_in_soft_oom(&global->soft_oom);
 }
 
 void od_global_read_host_utilization(od_global_t *global, float *cpu,
