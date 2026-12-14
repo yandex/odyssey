@@ -8,6 +8,8 @@ static void coroutine(void *arg)
 	(void)arg;
 	mm_io_t *io = mm_io_create();
 	test(io != NULL);
+	test(io->socket_ops == &mm_socket_native);
+	test(io->bio->methods == io->socket_ops->bio);
 
 	mm_io_free(io);
 }

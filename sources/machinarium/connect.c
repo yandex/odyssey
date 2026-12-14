@@ -21,7 +21,7 @@ MACHINE_API int mm_io_connect(mm_io_t *io, struct sockaddr *sa,
 		return -1;
 	}
 
-	if (io->net_ops->connect(io, sa, time_ms) == -1) {
+	if (io->socket_ops->connect(io, sa, time_ms) == -1) {
 		return -1;
 	}
 

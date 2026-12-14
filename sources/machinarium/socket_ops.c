@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <unistd.h>
 
-#include <machinarium/io.h>
+#include <machinarium/bio.h>
 #include <machinarium/machine.h>
 #include <machinarium/socket.h>
 
@@ -56,7 +56,19 @@ static int mm_close_native(mm_io_t *io)
 	return close(io->fd);
 }
 
-const mm_net_ops_t mm_net_native = {
+const mm_socket_ops_t mm_socket_native = {
+	.bio = &mm_bio_socket_methods,
+	.create = mm_socket,
 	.connect = mm_connect_native,
 	.close = mm_close_native,
 };
+
+#ifdef HAVE_IO_URING
+/* The io_uring BIO is still a stub. Keep socket setup and teardown native. */
+const mm_socket_ops_t mm_socket_uring = {
+	.bio = &mm_bio_socket_uring_methods,
+	.create = mm_socket,
+	.connect = mm_connect_native,
+	.close = mm_close_native,
+};
+#endif

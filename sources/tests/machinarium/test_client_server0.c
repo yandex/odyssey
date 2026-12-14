@@ -1,6 +1,6 @@
 
 #include <machinarium/machinarium.h>
-#include <machinarium/io.h>
+#include <machinarium/bio.h>
 #include <tests/odyssey_test.h>
 
 #include <string.h>
@@ -9,12 +9,19 @@
 #include <arpa/inet.h>
 
 static mm_io_t *connected_client;
+static int created_fd = -1;
+
+static int client_create(int domain, int type, int protocol)
+{
+	created_fd = mm_socket_native.create(domain, type, protocol);
+	return created_fd;
+}
 
 static int client_connect(mm_io_t *io, struct sockaddr *sa, uint32_t time_ms)
 {
 	test(io->fd == -1);
 	connected_client = io;
-	return mm_net_native.connect(io, sa, time_ms);
+	return mm_socket_native.connect(io, sa, time_ms);
 }
 
 static int client_close(mm_io_t *io)
@@ -22,10 +29,12 @@ static int client_close(mm_io_t *io)
 	test(io == connected_client);
 	test(io->fd >= 0);
 	connected_client = NULL;
-	return mm_net_native.close(io);
+	return mm_socket_native.close(io);
 }
 
-static const mm_net_ops_t client_ops = {
+static const mm_socket_ops_t client_ops = {
+	.bio = &mm_bio_socket_methods,
+	.create = client_create,
 	.connect = client_connect,
 	.close = client_close,
 };
@@ -73,7 +82,7 @@ static void client(void *arg)
 	(void)arg;
 	mm_io_t *client = mm_io_create();
 	test(client != NULL);
-	client->net_ops = &client_ops;
+	client->socket_ops = &client_ops;
 
 	struct sockaddr_in sa;
 	sa.sin_family = AF_INET;
@@ -83,6 +92,7 @@ static void client(void *arg)
 	rc = mm_io_connect(client, (struct sockaddr *)&sa, UINT32_MAX);
 	test(rc == 0);
 	test(connected_client == client);
+	test(client->fd == created_fd);
 
 	machine_msg_t *msg;
 	msg = mm_io_read_msg(client, 12, UINT32_MAX);

@@ -29,7 +29,7 @@ int mm_io_close(mm_io_t *obj)
 	 * guaranteed delivery.
 	 */
 	(void)mm_bio_flush(io->bio);
-	if (io->net_ops->close(io) == -1) {
+	if (io->socket_ops->close(io) == -1) {
 		mm_errno_set(errno);
 	}
 	io->connected = 0;
