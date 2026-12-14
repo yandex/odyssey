@@ -347,6 +347,16 @@ static inline od_server_t *
 od_router_create_connected_server(od_route_t *route,
 				  od_multi_pool_element_t *pool)
 {
+	od_rule_storage_t *storage = route->rule->storage;
+
+	if (storage->storage_type == OD_RULE_STORAGE_REMOTE &&
+	    od_global_is_in_soft_oom(od_global_get())) {
+		od_error(&od_global_get()->instance->logger, NULL, NULL,
+			 "server preconnect rejected due to soft oom for %s.%s",
+			 route->id.database, route->id.user);
+		return NULL;
+	}
+
 	od_server_t *server = od_server_allocate(
 		route->rule->pool->reserve_prepared_statement);
 	if (server == NULL) {
@@ -358,7 +368,6 @@ od_router_create_connected_server(od_route_t *route,
 	server->route = route;
 	server->pool_element = pool;
 
-	od_rule_storage_t *storage = route->rule->storage;
 	const od_address_t *address = od_server_pool_address(server);
 
 	server->endpoint = od_storage_find_endpoint(storage, address);

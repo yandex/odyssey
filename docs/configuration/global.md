@@ -417,9 +417,10 @@ your server experience a big number of connecting clients.
 *string*
 
 Defaults to `"epoll"` on Linux and `"kqueue"` on supported BSD systems and macOS.
-On Linux builds with `BUILD_IO_URING=ON`, selecting `"io_uring"` installs a
-placeholder socket BIO. Socket reads and writes return `ENOSYS`, so Odyssey
-cannot serve client traffic with this setting yet.
+On Linux builds with `BUILD_IO_URING=ON`, `"io_uring"` selects placeholders
+for the event loop and socket BIO. The event loop is not implemented yet, so
+Machinarium initialization returns `ENOSYS` and Odyssey exits before opening
+any listeners.
 
 `io_method "io_uring"`
 

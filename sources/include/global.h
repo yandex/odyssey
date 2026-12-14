@@ -100,7 +100,7 @@ static inline int od_global_wait_resumed(od_global_t *global, uint32_t timeout)
 	return 1;
 }
 
-int od_global_is_in_soft_oom(od_global_t *global, uint64_t *used_memory);
+int od_global_is_in_soft_oom(od_global_t *global);
 
 void od_global_read_host_utilization(od_global_t *global, float *cpu,
 				     float *mem);

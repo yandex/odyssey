@@ -638,15 +638,20 @@ int convert_global(const od_cfg_global_t *cfg, od_config_t *config,
 	COPY_STR(cfg->log_syslog_facility, config->log_syslog_facility, diags);
 
 	if (cfg->io_method.seen.is_set) {
-		const char *method = cfg->io_method.value;
-		if (mm_io_method_parse(method) == NULL) {
+		char available[64];
+		mm_io_method_t method =
+			mm_io_method_parse(cfg->io_method.value);
+
+		if (method == MM_IO_METHOD_UNDEF) {
+			mm_io_method_available_names(available,
+						     sizeof(available));
 			od_cfg_diag_error(
 				diags, cfg->io_method.seen.location,
 				"invalid io_method '%s' (available: %s)",
-				method, MM_AVAILABLE_IO_METHODS);
+				cfg->io_method.value, available);
 			return -1;
 		}
-		strcpy(config->io_method, method);
+		config->io_method = method;
 	}
 
 	if (cfg->availability_zone.seen.is_set) {
@@ -1559,14 +1564,53 @@ static int convert_soft_oom(convert_ctx_t *ctx, const od_cfg_soft_oom_t *cfg)
 	od_cfg_diag_list_t *diags = ctx->diags;
 	od_config_soft_oom_t *soft_oom = &config->soft_oom;
 
-	if (!cfg->limit.seen.is_set) {
+	if (!cfg->limit.seen.is_set && !cfg->psi_threshold.seen.is_set &&
+	    !cfg->io_threshold.seen.is_set &&
+	    !cfg->reclaim_window_ms.seen.is_set &&
+	    !cfg->kswapd_threshold.seen.is_set) {
 		return 0;
 	}
 
 	COPY_INT(cfg->limit, soft_oom->limit_bytes);
 	COPY_U64(cfg->check_interval_ms, soft_oom->check_interval_ms);
 
-	soft_oom->enabled = 1;
+	if (cfg->psi_threshold.seen.is_set) {
+		soft_oom->psi.enabled = 1;
+		COPY_INT(cfg->psi_threshold, soft_oom->psi.threshold_percent);
+	}
+
+	if (cfg->io_threshold.seen.is_set) {
+		soft_oom->io.enabled = 1;
+		COPY_INT(cfg->io_threshold, soft_oom->io.threshold_percent);
+	}
+
+	if (cfg->reclaim_window_ms.seen.is_set) {
+		soft_oom->reclaim.enabled = 1;
+		COPY_U64(cfg->reclaim_window_ms, soft_oom->reclaim.window_ms);
+	}
+
+	if (cfg->kswapd_threshold.seen.is_set) {
+		soft_oom->kswapd.enabled = 1;
+		COPY_INT(cfg->kswapd_threshold,
+			 soft_oom->kswapd.threshold_percent);
+	}
+
+	COPY_U64(cfg->kswapd_window_ms, soft_oom->kswapd.window_ms);
+
+	if (cfg->activation_mode.seen.is_set) {
+		if (strcasecmp(cfg->activation_mode.value, "all") == 0) {
+			soft_oom->require_all = 1;
+		} else if (strcasecmp(cfg->activation_mode.value, "oneof") ==
+			   0) {
+			soft_oom->require_all = 0;
+		} else {
+			od_cfg_diag_error(
+				diags, cfg->activation_mode.seen.location,
+				"soft_oom_activation_mode must be 'oneof' or 'all', got '%s'",
+				cfg->activation_mode.value);
+			goto error;
+		}
+	}
 
 	if (cfg->drop.process_signal.seen.is_set ||
 	    cfg->drop.process_max_rate.seen.is_set) {
