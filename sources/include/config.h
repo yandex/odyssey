@@ -171,6 +171,7 @@ struct od_config {
 	int bindwith_reuseport;
 	/*                         */
 	mm_io_method_t io_method;
+	int io_uring_queue_depth;
 	int readahead;
 	int writebuf;
 	int nodelay;

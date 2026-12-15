@@ -77,6 +77,7 @@ megabytes) and is rejected by time-valued options.
 | `workers`                                  | int              | `1`         | restart | Worker threads for clients                            |
 | `resolvers`                                | int              | `1`         | restart | DNS resolver threads                                  |
 | `io_method`                                | string           | platform    | restart | Configured I/O method                                 |
+| `io_uring_queue_depth`                     | int              | `32`        | restart | Requested submission queue entries per worker ring    |
 | `readahead`                                | int (bytes)      | 8192        | SIGHUP  | Per-connection read buffer                            |
 | `writebuf`                                 | int (bytes)      | 8192         | restart | Per-connection write buffer for client connections; 0 = off; size suffixes (`8K`, `1M`) are supported |
 | `cache_coroutine`                          | int              | `1024`      | restart | Coroutines cache size                                  |
@@ -423,6 +424,16 @@ Machinarium initialization returns `ENOSYS` and Odyssey exits before opening
 any listeners.
 
 `io_method "io_uring"`
+
+## **io_uring_queue_depth**
+*integer*
+
+Requested number of submission queue entries per worker ring when
+`io_method "io_uring"` is selected. Accepts integers from 1 to 32768 and
+defaults to 32. The kernel may round the requested depth up to a power of two.
+Changes require a restart.
+
+`io_uring_queue_depth 32`
 
 ## **readahead**
 *integer*
