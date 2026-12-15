@@ -575,6 +575,13 @@ int od_instance_main(od_instance_t *instance, int argc, char **argv,
 			 "unsupported io_method");
 		goto error;
 	}
+	if (machinarium_set_io_uring_queue_depth(
+		    instance->config.io_uring_queue_depth) == -1) {
+		od_error(&instance->logger, NULL, NULL,
+			 "invalid io_uring_queue_depth: %d",
+			 instance->config.io_uring_queue_depth);
+		goto error;
+	}
 	machinarium_set_coroutine_cache_size(instance->config.cache_coroutine);
 	machinarium_set_msg_cache_gc_size(instance->config.cache_msg_gc_size);
 	machinarium_set_msg_cache_gc_count(instance->config.cache_msg_gc_count);

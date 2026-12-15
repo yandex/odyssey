@@ -2962,7 +2962,8 @@ od_console_alter_system_done(od_client_t *client, machine_msg_t *stream,
 		od_error(&instance->logger, client, NULL,
 			 "alter system %s failed: %s", desc, err);
 		od_frontend_errorf(client, stream, KIWI_IO_ERROR,
-				   "could not update autoconf file: %s", err);
+				   "could not update autoconf file (%s): %s",
+				   key != NULL ? key : "RESET ALL", err);
 		return 0;
 	}
 
