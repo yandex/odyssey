@@ -1211,13 +1211,9 @@ plan_error_tx_bind(od_xplan_t *xp, od_client_t *client, machine_msg_t *msg)
 	(void)portal_name;
 	(void)portal_name_len;
 
-	/*
-	 * only the committed client map is consulted and no deltas are
-	 * planned: the backend will not create anything until ROLLBACK
-	 * (Parse is rejected with 25P02), so the maps must stay intact
-	 */
-	od_pstmt_t *pstmt = od_client_get_pstmt_hash(
-		client, pstmt_name,
+	/* A preceding unnamed Parse can invalidate the cached mapping. */
+	od_pstmt_t *pstmt = plan_client_get_pstmt(
+		xp, client, pstmt_name,
 		od_hm_name_hash(pstmt_name, pstmt_name_len));
 	if (pstmt == NULL) {
 		/*
@@ -1264,8 +1260,8 @@ plan_error_tx_describe(od_xplan_t *xp, od_client_t *client, machine_msg_t *msg)
 						 NULL /* no rewrite */);
 	}
 
-	od_pstmt_t *pstmt = od_client_get_pstmt_hash(
-		client, pstmt_name,
+	od_pstmt_t *pstmt = plan_client_get_pstmt(
+		xp, client, pstmt_name,
 		od_hm_name_hash(pstmt_name, pstmt_name_len));
 	if (pstmt == NULL) {
 		return xplan_append_fwd_no_delta(xp, msg,
@@ -1299,6 +1295,28 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 			status = xplan_append_deferred_begin(xp, msg);
 		} else {
 			switch (msg_fe_type(msg)) {
+			case KIWI_FE_PARSE: {
+				uint32_t name_len;
+				char *name =
+					od_pstmt_name_from_parse_len(msg, &name_len);
+
+				/*
+				 * PostgreSQL accepts a ROLLBACK Parse in an aborted
+				 * transaction. Invalidate the cached unnamed statement
+				 * on ParseComplete so Bind and Describe use the new
+				 * backend unnamed statement.
+				 */
+				if (name != NULL && name[0] == '\0') {
+					status = xplan_append_fwd(
+						xp, msg, NULL,
+						OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY,
+						name, NULL);
+				} else {
+					status = xplan_append_fwd_no_delta(
+						xp, msg, NULL);
+				}
+				break;
+			}
 			case KIWI_FE_BIND:
 				status = plan_error_tx_bind(xp, client, msg);
 				break;
@@ -1441,11 +1459,8 @@ od_frontend_status_t od_xplan_make_from_xbuf(od_xplan_t *xp, od_relay_t *relay)
 		}
 
 		/*
-		 * the backend is in a failed transaction: it will reject
-		 * all commands until ROLLBACK anyway, so there is no point
-		 * in full planning - forward everything as-is and let the
-		 * backend produce the real errors (25P02) and the real
-		 * ReadyForQuery tx status.
+		 * Let the backend handle transaction-exit commands and return
+		 * its own errors and ReadyForQuery status.
 		 *
 		 * but pstmt names still must be rewritten: the backend
 		 * knows only odyssey_pstmt_N names, and unlike the rest of
