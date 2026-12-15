@@ -131,18 +131,34 @@ static inline void od_worker(void *arg)
 		/*
 		 * Prefer newer clients: their connection timeouts are less likely
 		 * to have expired while waiting in the queue.
+		 *
+		 * Wait with a timeout and re-check the channel on wake up:
+		 * waiting indefinitely turns a single lost wakeup into a
+		 * worker that never consumes its channel again - every
+		 * client accepted onto it then keeps its routing slot
+		 * acquired until client_max_routing is exhausted.
 		 */
 		msg = machine_channel_read_back(worker->task_channel,
-						UINT32_MAX);
+						10 * 1000);
 		if (msg == NULL) {
 			int error = machine_errno();
-			if (error != ECANCELED) {
+			if (error == ECANCELED) {
+				break;
+			}
+			if (error != ETIMEDOUT) {
 				od_error(
 					&instance->logger, NULL, NULL,
 					"worker[%d]: failed to read task channel: %s (%d)",
 					worker->id, strerror(error), error);
 			}
-			break;
+			/*
+			 * no task within the timeout is not an error; a
+			 * message delivered by a writer whose wakeup was
+			 * lost is returned here anyway (the delivered
+			 * message wins over the timeout), so nothing is
+			 * dropped by continuing
+			 */
+			continue;
 		}
 
 		od_msg_t msg_type;
