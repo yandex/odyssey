@@ -267,13 +267,14 @@ mm_io_t *mm_io_create(void)
 	io->fd = -1;
 	mm_cond_init(&io->cond);
 	mm_tls_init(io);
-	const mm_bio_methods_t *methods = &mm_bio_socket_methods;
+	io->socket_ops = &mm_socket_native;
 #ifdef HAVE_IO_URING
 	if (machinarium.config.io_method == MM_IO_METHOD_IO_URING) {
-		methods = &mm_bio_socket_uring_methods;
+		io->socket_ops = &mm_socket_uring;
 	}
 #endif
-	mm_bio_init(&io->bio_slots[MM_BIO_SOCKET], methods, io, NULL);
+	mm_bio_init(&io->bio_slots[MM_BIO_SOCKET], io->socket_ops->bio, io,
+		    NULL);
 	io->bio = &io->bio_slots[MM_BIO_SOCKET];
 	return io;
 }
@@ -452,9 +453,10 @@ int mm_io_socket(mm_io_t *io, struct sockaddr *sa)
 	}
 	int fd;
 #if defined(SOCK_NONBLOCK)
-	fd = mm_socket(sa->sa_family, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	fd = io->socket_ops->create(sa->sa_family, SOCK_STREAM | SOCK_NONBLOCK,
+				    0);
 #else
-	fd = mm_socket(sa->sa_family, SOCK_STREAM, 0);
+	fd = io->socket_ops->create(sa->sa_family, SOCK_STREAM, 0);
 	if (fd != -1) {
 		if (mm_socket_set_nonblock(fd, 1) == -1) {
 			int err = errno;
