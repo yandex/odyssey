@@ -52,37 +52,6 @@ mm_retcode_t mm_channel_write(mm_channel_t *channel, mm_msg_t *msg)
 		return MM_OK_RETCODE;
 	}
 
-	switch (channel->limit_policy) {
-	case MM_CHANNEL_UNLIMITED:
-		break;
-	case MM_CHANNEL_LIMIT_HARD: {
-		if (channel->msg_list_count >= channel->chan_limit) {
-			machine_msg_free((machine_msg_t *)msg);
-			mm_sleeplock_unlock(&channel->lock);
-			return MM_NOTOK_RETCODE;
-		}
-	} break;
-	case MM_CHANNEL_LIMIT_SOFT: {
-		/*
-		 * probability of not accepting message is 0 when channel->msg_list_count < channel->chan_limit
-		 * probability of not accepting message is 1 when channel->msg_list_count >= 2 * channel->chan_limit
-		 * else uniform distribution probability
-		 *
-		 * X || (Y && Z) and eval is lazy
-		 */
-		if ((channel->msg_list_count >= 2 * channel->chan_limit) ||
-		    ((channel->msg_list_count >= channel->chan_limit) &&
-		     (machine_lrand48() % channel->chan_limit <
-		      channel->msg_list_count - channel->chan_limit))) {
-			machine_msg_free((machine_msg_t *)msg);
-			mm_sleeplock_unlock(&channel->lock);
-			return MM_NOTOK_RETCODE;
-		}
-	} break;
-	default:
-		assert(0);
-	}
-
 	mm_list_append(&channel->msg_list, &msg->link);
 	channel->msg_list_count++;
 

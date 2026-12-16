@@ -21,7 +21,6 @@
 
 #include <machinarium/machinarium.h>
 #include <machinarium/file.h>
-#include <machinarium/channel_limit.h>
 
 #include <logger.h>
 #include <client.h>
