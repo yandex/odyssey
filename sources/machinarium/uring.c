@@ -6,14 +6,13 @@
 
 #include <errno.h>
 
-#include <machinarium/build.h>
 #include <machinarium/uring.h>
 
 #ifdef HAVE_IO_URING
 #include <liburing.h>
 #include <stdlib.h>
 
-static int mm_uring_probe_error(int error)
+static int mm_uring_error(int error)
 {
 	errno = error == ENOSYS || error == EINVAL || error == EOPNOTSUPP ?
 			ENOTSUP :
@@ -21,29 +20,44 @@ static int mm_uring_probe_error(int error)
 	return -1;
 }
 
+int mm_uring_init(struct io_uring *ring, unsigned entries)
+{
+	struct io_uring_params params = { 0 };
+	int rc = io_uring_queue_init_params(entries, ring, &params);
+	if (rc < 0) {
+		return mm_uring_error(-rc);
+	}
+
+	unsigned features = IORING_FEAT_EXT_ARG | IORING_FEAT_NODROP;
+	if ((params.features & features) != features) {
+		mm_uring_free(ring);
+		errno = ENOTSUP;
+		return -1;
+	}
+	return 0;
+}
+
+void mm_uring_free(struct io_uring *ring)
+{
+	io_uring_queue_exit(ring);
+}
+
 int mm_uring_probe(void)
 {
 	struct io_uring ring;
-	struct io_uring_params params = { 0 };
-	int rc = io_uring_queue_init_params(8, &ring, &params);
-	if (rc < 0) {
-		return mm_uring_probe_error(-rc);
+	if (mm_uring_init(&ring, 8) == -1) {
+		return -1;
 	}
 
 	int error = ENOTSUP;
-	struct io_uring_probe *probe = NULL;
-	unsigned features = IORING_FEAT_EXT_ARG | IORING_FEAT_NODROP;
-	if ((params.features & features) != features) {
-		goto done;
-	}
-
 	/* Register explicitly: liburing 2.2's get_probe helper loses errno. */
-	probe = calloc(1, sizeof(*probe) + 256 * sizeof(probe->ops[0]));
+	struct io_uring_probe *probe =
+		calloc(1, sizeof(*probe) + 256 * sizeof(probe->ops[0]));
 	if (probe == NULL) {
 		error = ENOMEM;
 		goto done;
 	}
-	rc = io_uring_register_probe(&ring, probe, 256);
+	int rc = io_uring_register_probe(&ring, probe, 256);
 	if (rc < 0) {
 		error = -rc;
 		goto done;
@@ -60,9 +74,9 @@ int mm_uring_probe(void)
 	error = 0;
 done:
 	free(probe);
-	io_uring_queue_exit(&ring);
+	mm_uring_free(&ring);
 	if (error) {
-		return mm_uring_probe_error(error);
+		return mm_uring_error(error);
 	}
 	return 0;
 }

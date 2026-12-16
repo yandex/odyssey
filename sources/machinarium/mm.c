@@ -130,7 +130,10 @@ MACHINE_API int machinarium_init(void)
 		machinarium.config.poll_if = &mm_uring_if;
 	}
 #endif
-	if (machinarium.config.poll_if->create == NULL) {
+	mm_pollif_t *poll_if = machinarium.config.poll_if;
+	if (poll_if->create == NULL || poll_if->free == NULL ||
+	    poll_if->shutdown == NULL || poll_if->step == NULL ||
+	    poll_if->add == NULL || poll_if->del == NULL) {
 		errno = ENOSYS;
 		return -1;
 	}
