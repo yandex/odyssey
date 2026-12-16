@@ -34,7 +34,6 @@ extern "C" {
 #include <openssl/hmac.h>
 
 #include "macro.h"
-#include "channel_limit.h"
 
 #include <machinarium/io_method.h>
 
@@ -208,9 +207,6 @@ MACHINE_API machine_channel_t *machine_channel_create(void);
 
 MACHINE_API void machine_channel_free(machine_channel_t *);
 
-MACHINE_API void
-machine_channel_assign_limit_policy(machine_channel_t *obj, int limit,
-				    mm_channel_limit_policy_t policy);
 
 MACHINE_API mm_retcode_t machine_channel_write(machine_channel_t *,
 					       machine_msg_t *);

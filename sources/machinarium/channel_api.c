@@ -20,21 +20,7 @@ MACHINE_API machine_channel_t *machine_channel_create(void)
 		return NULL;
 	}
 	mm_channel_init(channel);
-	channel->limit_policy = MM_CHANNEL_UNLIMITED;
 	return (machine_channel_t *)channel;
-}
-
-MACHINE_API void
-machine_channel_assign_limit_policy(machine_channel_t *obj, int limit,
-				    mm_channel_limit_policy_t policy)
-{
-	mm_channel_t *channel;
-	channel = mm_cast(mm_channel_t *, obj);
-
-	channel->chan_limit = limit;
-	channel->limit_policy = policy;
-
-	return;
 }
 
 MACHINE_API void machine_channel_free(machine_channel_t *obj)
