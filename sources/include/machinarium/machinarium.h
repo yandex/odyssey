@@ -154,7 +154,12 @@ MACHINE_API int machine_cancel(uint64_t coroutine_id);
 
 MACHINE_API int machine_cancelled(void);
 
-MACHINE_API int machine_timedout(void);
+/*
+ * An expired wait deadline on a live connection: the kernel error
+ * latched on the io, or consumed by a read that then dropped the
+ * connected flag, is reported as ETIMEDOUT as well.
+ */
+MACHINE_API int machine_timedout(mm_io_t *io);
 
 MACHINE_API int machine_errno(void);
 
@@ -206,7 +211,6 @@ MACHINE_API struct iovec machine_msg_iovec(machine_msg_t *msg);
 MACHINE_API machine_channel_t *machine_channel_create(void);
 
 MACHINE_API void machine_channel_free(machine_channel_t *);
-
 
 MACHINE_API mm_retcode_t machine_channel_write(machine_channel_t *,
 					       machine_msg_t *);

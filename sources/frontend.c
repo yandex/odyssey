@@ -1692,7 +1692,7 @@ static od_frontend_status_t od_frontend_local(od_client_t *client)
 			msg = od_read(&client->io, 60000, OD_READ_FE);
 			od_wait_event_end(OD_WAIT_QUERY_CLIENT_READ);
 
-			if (machine_timedout()) {
+			if (machine_timedout(client->io.io)) {
 				/* retry wait to recheck exit condition */
 				od_assert(msg == NULL);
 				continue;
@@ -2417,7 +2417,7 @@ static od_frontend_status_t client_read_header(od_client_t *client,
 		od_wait_event_end(OD_WAIT_QUERY_CLIENT_READ);
 		if (rc != 0) {
 			int err = machine_errno();
-			if (err == ETIMEDOUT) {
+			if (machine_timedout(client->io.io)) {
 				return OD_ECLIENT_TIMEOUT;
 			}
 			if (err == EAGAIN) {
@@ -2542,7 +2542,8 @@ static void od_frontend_replication_pipe(void *arg_)
 								readahead));
 					}
 				}
-			} else if (errno_ != EAGAIN && errno_ != ETIMEDOUT) {
+			} else if (errno_ != EAGAIN &&
+				   !machine_timedout(src->io)) {
 				status = read_err;
 				break;
 			}
@@ -2557,7 +2558,7 @@ static void od_frontend_replication_pipe(void *arg_)
 		od_wait_event_end(write_event);
 		errno_ = machine_errno();
 		od_readahead_read_commit(readahead, written);
-		if (rc < 0 && errno_ != EAGAIN && errno_ != ETIMEDOUT) {
+		if (rc < 0 && errno_ != EAGAIN && !machine_timedout(dst->io)) {
 			status = write_err;
 			break;
 		}

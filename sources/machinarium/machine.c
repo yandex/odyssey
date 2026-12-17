@@ -434,9 +434,15 @@ MACHINE_API int machine_cancelled(void)
 	return coroutine->cancel > 0;
 }
 
-MACHINE_API int machine_timedout(void)
+MACHINE_API int machine_timedout(mm_io_t *io)
 {
-	return mm_errno_get() == ETIMEDOUT;
+	/*
+	 * An expired wait deadline on a live connection. The kernel
+	 * SO_ERROR may be latched on the io by the error callback, or
+	 * consumed by a read attempt that then drops the connected
+	 * flag - neither case is a deadline expiry.
+	 */
+	return mm_errno_get() == ETIMEDOUT && io->error == 0 && io->connected;
 }
 
 MACHINE_API int machine_errno(void)

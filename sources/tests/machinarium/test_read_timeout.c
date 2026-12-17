@@ -55,7 +55,7 @@ static void client(void *arg)
 	machine_msg_t *msg;
 	msg = mm_io_read_msg(client, 12, 500);
 	test(msg == NULL);
-	test(machine_timedout());
+	test(machine_timedout(client));
 
 	rc = mm_io_close(client);
 	test(rc == 0);

@@ -536,6 +536,7 @@ set(od_test_src
     tests/machinarium/test_read_10mb2.c
     tests/machinarium/test_read_timeout.c
     tests/machinarium/test_read_cancel.c
+    tests/machinarium/test_io_timedout.c
     tests/machinarium/test_read_var.c
     tests/machinarium/test_read_close.c
     tests/machinarium/test_writebuf.c

@@ -25,7 +25,7 @@ static void test_server(void *arg)
 	mm_io_t *client;
 	rc = mm_io_accept(server, &client, 16, 1, 100);
 	test(rc == -1);
-	test(machine_timedout());
+	test(mm_errno_get() == ETIMEDOUT);
 
 	rc = mm_io_close(server);
 	test(rc == 0);
