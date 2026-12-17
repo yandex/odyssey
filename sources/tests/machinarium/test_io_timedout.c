@@ -7,11 +7,12 @@
 #include <tests/odyssey_test.h>
 
 /*
- * An expired wait deadline and a latched transport error surface as
- * the same errno ETIMEDOUT: the error callback latches the kernel
- * SO_ERROR on the io and the BIO layer replays it on every read
- * attempt. The deadline is expired only when nothing is latched on
- * the io.
+ * An expired wait deadline and a transport error surface as the same
+ * errno ETIMEDOUT: the error callback latches the kernel SO_ERROR on
+ * the io and the BIO layer replays it on every read attempt; a read
+ * that consumes the error before the error callback runs drops the
+ * connected flag instead. The deadline is expired only on a live
+ * connected io with nothing latched on it.
  */
 static void test_timedout_discriminator(void *arg)
 {
@@ -20,10 +21,18 @@ static void test_timedout_discriminator(void *arg)
 	mm_io_t *io = mm_io_create();
 	test(io != NULL);
 
-	/* expired wait deadline on a live socket */
+	/* expired wait deadline on a live connected socket */
 	io->error = 0;
+	io->connected = 1;
 	mm_errno_set(ETIMEDOUT);
 	test(machine_timedout(io) == 1);
+
+	/* the error consumed by a read before the error callback ran:
+	 * same errno, connected is dropped by the read path */
+	io->error = 0;
+	io->connected = 0;
+	mm_errno_set(ETIMEDOUT);
+	test(!machine_timedout(io));
 
 	/* a latched transport error replays the same errno on every
 	 * read attempt but is never an expired deadline */
@@ -37,6 +46,7 @@ static void test_timedout_discriminator(void *arg)
 
 	/* other transport errors are not timeouts either */
 	io->error = 0;
+	io->connected = 1;
 	mm_errno_set(ECONNRESET);
 	test(!machine_timedout(io));
 
