@@ -86,6 +86,7 @@ extern void machinarium_test_read_10mb1(void);
 extern void machinarium_test_read_10mb2(void);
 extern void machinarium_test_read_timeout(void);
 extern void machinarium_test_read_cancel(void);
+extern void machinarium_test_io_timedout(void);
 extern void machinarium_test_read_var(void);
 extern void machinarium_test_read_close(void);
 extern void machinarium_test_writebuf(void);
@@ -242,6 +243,7 @@ int main(int argc, char *argv[])
 	odyssey_test(machinarium_test_read_10mb2);
 	odyssey_test(machinarium_test_read_timeout);
 	odyssey_test(machinarium_test_read_cancel);
+	odyssey_test(machinarium_test_io_timedout);
 	odyssey_test(machinarium_test_read_var);
 	odyssey_test(machinarium_test_writebuf);
 	odyssey_test(machinarium_test_tls_writebuf);

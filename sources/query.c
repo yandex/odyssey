@@ -60,7 +60,7 @@ machine_msg_t *od_query_do(od_server_t *server, const char *query, char *param,
 	for (;;) {
 		msg = od_read(&server->io, timeout_ms, OD_READ_BE);
 		if (msg == NULL) {
-			if (!machine_timedout()) {
+			if (!machine_timedout(server->io.io)) {
 				od_error(&instance->logger, server->client,
 					 server, "read error: %s",
 					 od_io_error(&server->io));

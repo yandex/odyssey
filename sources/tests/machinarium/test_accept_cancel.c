@@ -26,7 +26,7 @@ static void test_server(void *arg)
 	rc = mm_io_accept(server, &client, 16, 1, 100);
 	test(rc == -1);
 	test(machine_cancelled());
-	test(!machine_timedout());
+	test(!machine_timedout(server));
 
 	rc = mm_io_close(server);
 	test(rc == 0);

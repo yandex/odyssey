@@ -434,9 +434,9 @@ MACHINE_API int machine_cancelled(void)
 	return coroutine->cancel > 0;
 }
 
-MACHINE_API int machine_timedout(void)
+MACHINE_API int machine_timedout(mm_io_t *io)
 {
-	return mm_errno_get() == ETIMEDOUT;
+	return mm_errno_get() == ETIMEDOUT && io->error == 0;
 }
 
 MACHINE_API int machine_errno(void)

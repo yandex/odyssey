@@ -439,7 +439,7 @@ int od_backend_startup(od_server_t *server, kiwi_params_t *route_params,
 			OD_READ_BE);
 		od_wait_event_end(OD_WAIT_AUTH_SERVER_READ);
 		if (msg == NULL) {
-			if (machine_timedout()) {
+			if (machine_timedout(server->io.io)) {
 				od_error(
 					&instance->logger, client, server,
 					"backend startup timed out after %" PRIu64

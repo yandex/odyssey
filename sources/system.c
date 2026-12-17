@@ -318,7 +318,7 @@ static inline void od_system_server(void *arg)
 				  30 * 1000 /* 30 sec */);
 		if (rc == -1) {
 			int errno_ = machine_errno();
-			if (errno_ == ETIMEDOUT) {
+			if (machine_timedout(server->io)) {
 				/* just no new connections for last accept interval */
 				continue;
 			}
