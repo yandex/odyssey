@@ -10,7 +10,6 @@
 #include <machinarium/msg.h>
 #include <machinarium/list.h>
 #include <machinarium/sleep_lock.h>
-#include <machinarium/channel_limit.h>
 #include <machinarium/macro.h>
 
 typedef struct mm_channelrd mm_channelrd_t;
@@ -28,8 +27,6 @@ struct mm_channel {
 	int msg_list_count;
 	mm_list_t readers;
 	int readers_count;
-	int chan_limit;
-	mm_channel_limit_policy_t limit_policy;
 };
 
 void mm_channel_init(mm_channel_t *);
