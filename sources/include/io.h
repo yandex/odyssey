@@ -299,7 +299,7 @@ int od_io_write_raw(od_io_t *io, const void *buf, size_t size,
 
 /* breaks iovec arg */
 int od_io_writev(od_io_t *io, struct iovec *iov, int iovcnt,
-		 uint32_t timeout_ms, int flags);
+		 uint32_t timeout_ms, int flags, od_wait_event_t write_event);
 
 static inline int od_io_last_event(od_io_t *io)
 {
