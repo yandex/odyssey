@@ -1864,6 +1864,43 @@ static od_frontend_status_t proxy_until_command_complete(od_client_t *client,
 	return OD_OK;
 }
 
+static od_frontend_status_t write_query_to_server(od_client_t *client,
+						  od_server_t *server,
+						  machine_msg_t *msg,
+						  uint32_t timeout_ms)
+{
+	int rc;
+	if (client->pending_begin != NULL) {
+		char *query = kiwi_header_data(machine_msg_data(msg));
+		size_t begin_len = strlen(client->pending_begin);
+		size_t query_len = strlen(query) + 1;
+		/* End trailing line comments before separating statements. */
+		char separator[] = "\n;";
+		size_t separator_len = sizeof(separator) - 1;
+		kiwi_header_t header = { .type = KIWI_FE_QUERY };
+		kiwi_header_set_size(&header, sizeof(header) + begin_len +
+						      separator_len +
+						      query_len);
+		struct iovec iov[] = {
+			{ .iov_base = &header, .iov_len = sizeof(header) },
+			{ .iov_base = client->pending_begin,
+			  .iov_len = begin_len },
+			{ .iov_base = separator, .iov_len = separator_len },
+			{ .iov_base = query, .iov_len = query_len },
+		};
+		rc = od_io_writev(&server->io, iov, 4, timeout_ms, 0,
+				  OD_WAIT_QUERY_SERVER_WRITE);
+	} else {
+		rc = od_io_write(&server->io, msg, timeout_ms,
+				 OD_WAIT_QUERY_SERVER_WRITE);
+	}
+	if (rc != 0) {
+		return OD_ESERVER_WRITE;
+	}
+	od_server_sync_request(server, 1);
+	return OD_OK;
+}
+
 od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 				       od_virtual_portal_t *portal,
 				       od_client_t *client, od_server_t *server,
@@ -1885,37 +1922,10 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 
 	/* virtual_portal_write already sent and counted a replacement Query. */
 	if (!od_portal_has_query(portal)) {
-		int rc;
-		if (client->pending_begin != NULL) {
-			char *query = kiwi_header_data(machine_msg_data(msg));
-			size_t begin_len = strlen(client->pending_begin);
-			size_t query_len = strlen(query) + 1;
-			/* End trailing line comments before separating statements. */
-			char separator[] = "\n;";
-			size_t separator_len = sizeof(separator) - 1;
-			kiwi_header_t header = { .type = KIWI_FE_QUERY };
-			kiwi_header_set_size(&header,
-					     sizeof(header) + begin_len +
-						     separator_len + query_len);
-			struct iovec iov[] = {
-				{ .iov_base = &header,
-				  .iov_len = sizeof(header) },
-				{ .iov_base = client->pending_begin,
-				  .iov_len = begin_len },
-				{ .iov_base = separator,
-				  .iov_len = separator_len },
-				{ .iov_base = query, .iov_len = query_len },
-			};
-			rc = od_io_writev(&server->io, iov, 4, timeout_ms, 0,
-					  OD_WAIT_QUERY_SERVER_WRITE);
-		} else {
-			rc = od_io_write(&server->io, msg, timeout_ms,
-					 OD_WAIT_QUERY_SERVER_WRITE);
+		status = write_query_to_server(client, server, msg, timeout_ms);
+		if (status != OD_OK) {
+			return status;
 		}
-		if (rc != 0) {
-			return OD_ESERVER_WRITE;
-		}
-		od_server_sync_request(server, 1);
 	}
 
 	od_stat_query_start(&server->stats_state);
