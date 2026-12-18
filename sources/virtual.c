@@ -234,8 +234,7 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 		od_gerror(client, client->server,
 			  "can't get peer name, errno = %d (%s)",
 			  mm_errno_get(), strerror(mm_errno_get()));
-		/* Forward the original SET. */
-		return OD_OK;
+		goto error;
 	}
 
 	if (client->server == NULL) {
@@ -255,6 +254,10 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 		    "set application_name to \'%.*s\';", appname_len, appname);
 	virtual_portal_query_iov_add(portal, portal->query_storage,
 				     strlen(portal->query_storage) + 1);
+	return OD_OK;
+
+error:
+	/* can't handle, let pg do plain version of the query */
 	return OD_OK;
 }
 
