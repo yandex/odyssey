@@ -1929,9 +1929,10 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 				       uint32_t timeout_ms)
 {
 	if (status == OD_SKIP) {
-		return virtual_portal_write_reply(client, portal);
-	}
-	if (status != OD_OK) {
+		if (!od_portal_has_query(portal)) {
+			return virtual_portal_write_reply(client, portal);
+		}
+	} else if (status != OD_OK) {
 		return status;
 	}
 	if (server == NULL) {

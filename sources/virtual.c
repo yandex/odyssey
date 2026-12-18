@@ -55,8 +55,8 @@
  *
  * The builders keep the regular od_frontend_status_t contracts:
  *
- *   OD_OK       - send the original or rewritten query to the backend
- *   OD_SKIP     - send the portal's reply to the client
+ *   OD_OK       - not virtual, forward the query to the backend
+ *   OD_SKIP     - write the portal's reply or replacement query
  *   OD_ATTACH   - attach first, then retry
  */
 void virtual_portal_init(od_virtual_portal_t *portal)
@@ -254,7 +254,7 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 		    "set application_name to \'%.*s\';", appname_len, appname);
 	virtual_portal_query_iov_add(portal, portal->query_storage,
 				     strlen(portal->query_storage) + 1);
-	return OD_OK;
+	return OD_SKIP;
 
 error:
 	/* can't handle, let pg do plain version of the query */
@@ -716,7 +716,8 @@ static od_frontend_status_t process_vexec(od_client_t *client,
 	virtual_portal_query_iov_add(portal, query + end, query_len - end);
 	virtual_portal_query_iov_add(portal, query_terminator,
 				     sizeof(query_terminator));
-	return OD_OK;
+
+	return OD_SKIP;
 }
 
 static od_frontend_status_t process_vdeallocate(od_client_t *client,
