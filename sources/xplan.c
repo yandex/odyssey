@@ -1870,26 +1870,24 @@ static od_frontend_status_t write_query_to_server(od_client_t *client,
 						  od_virtual_portal_t *portal,
 						  uint32_t timeout_ms)
 {
-	int rc;
+	struct iovec *iov = portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
+	int iovcnt = (int)portal->query_iov_count;
 	int rewritten = od_portal_has_query(portal);
-	if (!rewritten && client->pending_begin == NULL) {
-		rc = od_io_write(&server->io, msg, timeout_ms,
-				 OD_WAIT_QUERY_SERVER_WRITE);
-	} else {
-		struct iovec *iov =
-			portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
-		int iovcnt = (int)portal->query_iov_count;
+	if (!rewritten) {
+		iov[0] = machine_msg_iovec(msg);
+		iovcnt = 1;
+	} else if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET)) {
+		timeout_ms = UINT32_MAX;
+	}
+
+	kiwi_header_t header;
+	if (rewritten || client->pending_begin != NULL) {
 		size_t body_size = portal->query_body_size;
 		if (!rewritten) {
-			body_size =
-				machine_msg_size(msg) - sizeof(kiwi_header_t);
-			iov[0].iov_base =
-				kiwi_header_data(machine_msg_data(msg));
-			iov[0].iov_len = body_size;
-			iovcnt = 1;
-		} else if (od_query_ctx_has(&client->query_ctx,
-					    OD_QUERY_CTX_IS_SET)) {
-			timeout_ms = UINT32_MAX;
+			/* The combined Query replaces the original header. */
+			iov[0].iov_base = kiwi_header_data(iov[0].iov_base);
+			iov[0].iov_len -= sizeof(header);
+			body_size = iov[0].iov_len;
 		}
 
 		if (client->pending_begin != NULL) {
@@ -1904,17 +1902,19 @@ static od_frontend_status_t write_query_to_server(od_client_t *client,
 			iovcnt += 2;
 		}
 
-		kiwi_header_t header = { .type = KIWI_FE_QUERY };
 		if (body_size > UINT32_MAX - sizeof(header)) {
 			return OD_ECLIENT_PROTOCOL_ERROR;
 		}
+		header.type = KIWI_FE_QUERY;
 		kiwi_header_set_size(&header, sizeof(header) + body_size);
 		--iov;
 		iov[0].iov_base = &header;
 		iov[0].iov_len = sizeof(header);
-		rc = od_io_writev(&server->io, iov, iovcnt + 1, timeout_ms, 0,
-				  OD_WAIT_QUERY_SERVER_WRITE);
+		iovcnt++;
 	}
+
+	int rc = od_io_writev(&server->io, iov, iovcnt, timeout_ms, 0,
+			      OD_WAIT_QUERY_SERVER_WRITE);
 	if (rc != 0) {
 		return OD_ESERVER_WRITE;
 	}
