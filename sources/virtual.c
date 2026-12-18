@@ -89,14 +89,13 @@ void virtual_portal_free(od_virtual_portal_t *portal)
 }
 
 static void virtual_portal_query_iov_add(od_virtual_portal_t *portal,
-					 size_t offset, const char *data,
-					 size_t len)
+					 const char *data, size_t len)
 {
 	if (len == 0) {
 		return;
 	}
 
-	size_t index = portal->query_iov_count + offset;
+	size_t index = OD_VIRTUAL_QUERY_IOV_PREFIX + portal->query_iov_count;
 	od_assert(index < lengthof(portal->query_iov));
 	struct iovec *iov = &portal->query_iov[index];
 	portal->query_iov_count++;
@@ -254,7 +253,7 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 
 	od_snprintf(portal->query_storage, sizeof(portal->query_storage),
 		    "set application_name to \'%.*s\';", appname_len, appname);
-	virtual_portal_query_iov_add(portal, 1, portal->query_storage,
+	virtual_portal_query_iov_add(portal, portal->query_storage,
 				     strlen(portal->query_storage) + 1);
 	return OD_OK;
 }
@@ -705,32 +704,15 @@ static od_frontend_status_t process_vexec(od_client_t *client,
 		return OD_ECLIENT_PROTOCOL_ERROR;
 	}
 
-	static const char begin_separator[] = "\n;";
 	static const char name_separator[] = " ";
 	static const char query_terminator[] = "";
-	size_t iov_offset = 1;
-	if (client->pending_begin != NULL) {
-		virtual_portal_query_iov_add(portal, iov_offset,
-					     client->pending_begin,
-					     strlen(client->pending_begin));
-		virtual_portal_query_iov_add(portal, iov_offset,
-					     begin_separator,
-					     sizeof(begin_separator) - 1);
-	}
-	virtual_portal_query_iov_add(portal, iov_offset, query, start);
-	virtual_portal_query_iov_add(portal, iov_offset, name_separator,
+	virtual_portal_query_iov_add(portal, query, start);
+	virtual_portal_query_iov_add(portal, name_separator,
 				     sizeof(name_separator) - 1);
-	virtual_portal_query_iov_add(portal, iov_offset, pstmt->name,
-				     strlen(pstmt->name));
-	virtual_portal_query_iov_add(portal, iov_offset, query + end,
-				     query_len - end);
-	virtual_portal_query_iov_add(portal, iov_offset, query_terminator,
+	virtual_portal_query_iov_add(portal, pstmt->name, strlen(pstmt->name));
+	virtual_portal_query_iov_add(portal, query + end, query_len - end);
+	virtual_portal_query_iov_add(portal, query_terminator,
 				     sizeof(query_terminator));
-
-	if (portal->query_body_size > UINT32_MAX - sizeof(kiwi_header_t)) {
-		return OD_ECLIENT_PROTOCOL_ERROR;
-	}
-
 	return OD_OK;
 }
 

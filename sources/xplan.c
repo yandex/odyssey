@@ -1871,41 +1871,49 @@ static od_frontend_status_t write_query_to_server(od_client_t *client,
 						  uint32_t timeout_ms)
 {
 	int rc;
-	if (od_portal_has_query(portal)) {
-		if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET)) {
-			timeout_ms = UINT32_MAX;
-		}
-		kiwi_header_t header = { .type = KIWI_FE_QUERY };
-		kiwi_header_set_size(&header,
-				     sizeof(header) + portal->query_body_size);
-		portal->query_iov[0].iov_base = &header;
-		portal->query_iov[0].iov_len = sizeof(header);
-		rc = od_io_writev(&server->io, portal->query_iov,
-				  (int)portal->query_iov_count + 1, timeout_ms,
-				  0, OD_WAIT_QUERY_SERVER_WRITE);
-	} else if (client->pending_begin != NULL) {
-		char *query = kiwi_header_data(machine_msg_data(msg));
-		size_t begin_len = strlen(client->pending_begin);
-		size_t query_len = strlen(query) + 1;
-		/* End trailing line comments before separating statements. */
-		char separator[] = "\n;";
-		size_t separator_len = sizeof(separator) - 1;
-		kiwi_header_t header = { .type = KIWI_FE_QUERY };
-		kiwi_header_set_size(&header, sizeof(header) + begin_len +
-						      separator_len +
-						      query_len);
-		struct iovec iov[] = {
-			{ .iov_base = &header, .iov_len = sizeof(header) },
-			{ .iov_base = client->pending_begin,
-			  .iov_len = begin_len },
-			{ .iov_base = separator, .iov_len = separator_len },
-			{ .iov_base = query, .iov_len = query_len },
-		};
-		rc = od_io_writev(&server->io, iov, 4, timeout_ms, 0,
-				  OD_WAIT_QUERY_SERVER_WRITE);
-	} else {
+	int rewritten = od_portal_has_query(portal);
+	if (!rewritten && client->pending_begin == NULL) {
 		rc = od_io_write(&server->io, msg, timeout_ms,
 				 OD_WAIT_QUERY_SERVER_WRITE);
+	} else {
+		struct iovec *iov =
+			portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
+		int iovcnt = (int)portal->query_iov_count;
+		size_t body_size = portal->query_body_size;
+		if (!rewritten) {
+			body_size =
+				machine_msg_size(msg) - sizeof(kiwi_header_t);
+			iov[0].iov_base =
+				kiwi_header_data(machine_msg_data(msg));
+			iov[0].iov_len = body_size;
+			iovcnt = 1;
+		} else if (od_query_ctx_has(&client->query_ctx,
+					    OD_QUERY_CTX_IS_SET)) {
+			timeout_ms = UINT32_MAX;
+		}
+
+		if (client->pending_begin != NULL) {
+			/* End trailing line comments before separating statements. */
+			static char separator[] = "\n;";
+			iov -= 2;
+			iov[0].iov_base = client->pending_begin;
+			iov[0].iov_len = strlen(client->pending_begin);
+			iov[1].iov_base = separator;
+			iov[1].iov_len = sizeof(separator) - 1;
+			body_size += iov[0].iov_len + iov[1].iov_len;
+			iovcnt += 2;
+		}
+
+		kiwi_header_t header = { .type = KIWI_FE_QUERY };
+		if (body_size > UINT32_MAX - sizeof(header)) {
+			return OD_ECLIENT_PROTOCOL_ERROR;
+		}
+		kiwi_header_set_size(&header, sizeof(header) + body_size);
+		--iov;
+		iov[0].iov_base = &header;
+		iov[0].iov_len = sizeof(header);
+		rc = od_io_writev(&server->io, iov, iovcnt + 1, timeout_ms, 0,
+				  OD_WAIT_QUERY_SERVER_WRITE);
 	}
 	if (rc != 0) {
 		return OD_ESERVER_WRITE;
