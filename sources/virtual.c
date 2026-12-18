@@ -796,8 +796,8 @@ static od_frontend_status_t process_vbegin(od_client_t *client,
  * Call only on OD_SKIP when the portal has no replacement query.
  */
 od_frontend_status_t
-virtual_portal_write_reply(od_client_t *client,
-			   const od_virtual_portal_t *portal)
+od_virtual_portal_write_reply(od_client_t *client,
+			      const od_virtual_portal_t *portal)
 {
 	uint32_t write_timeout_ms = UINT32_MAX;
 	if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET) ||

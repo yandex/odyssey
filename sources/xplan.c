@@ -1864,11 +1864,10 @@ static od_frontend_status_t proxy_until_command_complete(od_client_t *client,
 	return OD_OK;
 }
 
-static od_frontend_status_t write_query_to_server(od_client_t *client,
-						  od_server_t *server,
-						  machine_msg_t *msg,
-						  od_virtual_portal_t *portal,
-						  uint32_t timeout_ms)
+static od_frontend_status_t
+od_write_query_to_server(od_client_t *client, od_server_t *server,
+			 machine_msg_t *msg, od_virtual_portal_t *portal,
+			 uint32_t timeout_ms)
 {
 	struct iovec *iov = portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
 	int iovcnt = (int)portal->query_iov_count;
@@ -1930,7 +1929,7 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 {
 	if (status == OD_SKIP) {
 		if (!od_portal_has_query(portal)) {
-			return virtual_portal_write_reply(client, portal);
+			return od_virtual_portal_write_reply(client, portal);
 		}
 	} else if (status != OD_OK) {
 		return status;
@@ -1939,7 +1938,8 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 		return OD_ATTACH;
 	}
 
-	status = write_query_to_server(client, server, msg, portal, timeout_ms);
+	status = od_write_query_to_server(client, server, msg, portal,
+					  timeout_ms);
 	if (status != OD_OK) {
 		return status;
 	}
