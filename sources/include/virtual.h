@@ -15,10 +15,13 @@
 #include <odyssey.h>
 
 #include <machinarium/msg.h>
+#include <sys/uio.h>
 
 #include <status.h>
 #include <query.h>
 #include <tuple_table_slot.h>
+
+#define OD_VIRTUAL_QUERY_IOV_MAX 7
 
 typedef struct {
 	/* tuples for SHOW-like answers; NULL when the answer has none */
@@ -40,8 +43,13 @@ typedef struct {
 	machine_msg_t *error;
 	machine_msg_t *empty;
 
-	/* replacement Query owned by the portal */
+	/* replacement Query, stored as a message or iovec segments */
 	machine_msg_t *query;
+
+	/* query body segments for a rewritten SQL EXECUTE */
+	struct iovec query_iov[OD_VIRTUAL_QUERY_IOV_MAX];
+	size_t query_iov_count;
+	size_t query_body_size;
 
 	/*
 	 * ReadyForQuery transaction status; when zero, it is taken from
