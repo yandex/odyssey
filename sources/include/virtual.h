@@ -22,6 +22,7 @@
 #include <tuple_table_slot.h>
 
 #define OD_VIRTUAL_QUERY_IOV_MAX 7
+#define OD_VIRTUAL_QUERY_BUFFER_SIZE 128
 
 typedef struct {
 	/* tuples for SHOW-like answers; NULL when the answer has none */
@@ -43,13 +44,11 @@ typedef struct {
 	machine_msg_t *error;
 	machine_msg_t *empty;
 
-	/* replacement Query, stored as a message or iovec segments */
-	machine_msg_t *query;
-
-	/* query_iov[0] holds the wire header; SQL EXECUTE body starts at [1] */
+	/* query_iov[0] holds the wire header; the Query body starts at [1] */
 	struct iovec query_iov[OD_VIRTUAL_QUERY_IOV_MAX + 1];
 	size_t query_iov_count;
 	size_t query_body_size;
+	char query_storage[OD_VIRTUAL_QUERY_BUFFER_SIZE];
 
 	/*
 	 * ReadyForQuery transaction status; when zero, it is taken from
@@ -60,7 +59,7 @@ typedef struct {
 
 static inline int od_portal_has_query(const od_virtual_portal_t *portal)
 {
-	return portal->query != NULL || portal->query_iov_count != 0;
+	return portal->query_iov_count != 0;
 }
 
 void virtual_portal_init(od_virtual_portal_t *portal);

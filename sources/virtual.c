@@ -86,10 +86,6 @@ void virtual_portal_free(od_virtual_portal_t *portal)
 		machine_msg_free(portal->empty);
 		portal->empty = NULL;
 	}
-	if (portal->query != NULL) {
-		machine_msg_free(portal->query);
-		portal->query = NULL;
-	}
 }
 
 static void virtual_portal_query_iov_add(od_virtual_portal_t *portal,
@@ -255,19 +251,10 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 						 original_appname, len, suffix,
 						 strlen(suffix));
 
-	char query[128];
-	od_snprintf(query, sizeof(query), "set application_name to \'%.*s\';",
-		    appname_len, appname);
-
-	machine_msg_t *msg;
-	msg = kiwi_fe_write_query(NULL, query, strlen(query) + 1);
-	if (msg == NULL) {
-		od_gerror(client, client->server,
-			  "can't create message to send \"%s\"", query);
-		return OD_EOOM;
-	}
-
-	portal->query = msg;
+	od_snprintf(portal->query_storage, sizeof(portal->query_storage),
+		    "set application_name to \'%.*s\';", appname_len, appname);
+	virtual_portal_query_iov_add(portal, 1, portal->query_storage,
+				     strlen(portal->query_storage) + 1);
 	return OD_SKIP;
 
 error:
@@ -842,23 +829,15 @@ od_frontend_status_t virtual_portal_write(od_client_t *client,
 
 	od_server_t *server = client->server;
 	if (has_query) {
-		int rc;
-		if (portal->query != NULL) {
-			rc = od_io_write(&server->io, portal->query,
-					 write_timeout_ms,
-					 OD_WAIT_QUERY_SERVER_WRITE);
-		} else {
-			kiwi_header_t header = { .type = KIWI_FE_QUERY };
-			kiwi_header_set_size(&header,
-					     sizeof(header) +
-						     portal->query_body_size);
-			portal->query_iov[0].iov_base = &header;
-			portal->query_iov[0].iov_len = sizeof(header);
-			rc = od_io_writev(&server->io, portal->query_iov,
-					  (int)portal->query_iov_count + 1,
-					  write_timeout_ms, 0,
-					  OD_WAIT_QUERY_SERVER_WRITE);
-		}
+		kiwi_header_t header = { .type = KIWI_FE_QUERY };
+		kiwi_header_set_size(&header,
+				     sizeof(header) + portal->query_body_size);
+		portal->query_iov[0].iov_base = &header;
+		portal->query_iov[0].iov_len = sizeof(header);
+		int rc = od_io_writev(&server->io, portal->query_iov,
+				      (int)portal->query_iov_count + 1,
+				      write_timeout_ms, 0,
+				      OD_WAIT_QUERY_SERVER_WRITE);
 		if (rc != 0) {
 			return OD_ESERVER_WRITE;
 		}
