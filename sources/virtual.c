@@ -93,14 +93,17 @@ void virtual_portal_free(od_virtual_portal_t *portal)
 }
 
 static void virtual_portal_query_iov_add(od_virtual_portal_t *portal,
-					 const char *data, size_t len)
+					 size_t offset, const char *data,
+					 size_t len)
 {
 	if (len == 0) {
 		return;
 	}
 
-	od_assert(portal->query_iov_count < lengthof(portal->query_iov));
-	struct iovec *iov = &portal->query_iov[portal->query_iov_count++];
+	size_t index = portal->query_iov_count + offset;
+	od_assert(index < lengthof(portal->query_iov));
+	struct iovec *iov = &portal->query_iov[index];
+	portal->query_iov_count++;
 	iov->iov_base = (void *)data;
 	iov->iov_len = len;
 	portal->query_body_size += len;
@@ -721,18 +724,23 @@ static od_frontend_status_t process_vexec(od_client_t *client,
 	static const char begin_separator[] = "\n;";
 	static const char name_separator[] = " ";
 	static const char query_terminator[] = "";
+	size_t iov_offset = 1;
 	if (client->pending_begin != NULL) {
-		virtual_portal_query_iov_add(portal, client->pending_begin,
+		virtual_portal_query_iov_add(portal, iov_offset,
+					     client->pending_begin,
 					     strlen(client->pending_begin));
-		virtual_portal_query_iov_add(portal, begin_separator,
+		virtual_portal_query_iov_add(portal, iov_offset,
+					     begin_separator,
 					     sizeof(begin_separator) - 1);
 	}
-	virtual_portal_query_iov_add(portal, query, start);
-	virtual_portal_query_iov_add(portal, name_separator,
+	virtual_portal_query_iov_add(portal, iov_offset, query, start);
+	virtual_portal_query_iov_add(portal, iov_offset, name_separator,
 				     sizeof(name_separator) - 1);
-	virtual_portal_query_iov_add(portal, pstmt->name, strlen(pstmt->name));
-	virtual_portal_query_iov_add(portal, query + end, query_len - end);
-	virtual_portal_query_iov_add(portal, query_terminator,
+	virtual_portal_query_iov_add(portal, iov_offset, pstmt->name,
+				     strlen(pstmt->name));
+	virtual_portal_query_iov_add(portal, iov_offset, query + end,
+				     query_len - end);
+	virtual_portal_query_iov_add(portal, iov_offset, query_terminator,
 				     sizeof(query_terminator));
 
 	if (portal->query_body_size > UINT32_MAX - sizeof(kiwi_header_t)) {
@@ -844,12 +852,9 @@ od_frontend_status_t virtual_portal_write(od_client_t *client,
 			kiwi_header_set_size(&header,
 					     sizeof(header) +
 						     portal->query_body_size);
-			struct iovec iov[OD_VIRTUAL_QUERY_IOV_MAX + 1];
-			iov[0].iov_base = &header;
-			iov[0].iov_len = sizeof(header);
-			memcpy(&iov[1], portal->query_iov,
-			       portal->query_iov_count * sizeof(iov[0]));
-			rc = od_io_writev(&server->io, iov,
+			portal->query_iov[0].iov_base = &header;
+			portal->query_iov[0].iov_len = sizeof(header);
+			rc = od_io_writev(&server->io, portal->query_iov,
 					  (int)portal->query_iov_count + 1,
 					  write_timeout_ms, 0,
 					  OD_WAIT_QUERY_SERVER_WRITE);

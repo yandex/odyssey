@@ -46,8 +46,8 @@ typedef struct {
 	/* replacement Query, stored as a message or iovec segments */
 	machine_msg_t *query;
 
-	/* query body segments for a rewritten SQL EXECUTE */
-	struct iovec query_iov[OD_VIRTUAL_QUERY_IOV_MAX];
+	/* query_iov[0] holds the wire header; SQL EXECUTE body starts at [1] */
+	struct iovec query_iov[OD_VIRTUAL_QUERY_IOV_MAX + 1];
 	size_t query_iov_count;
 	size_t query_body_size;
 
