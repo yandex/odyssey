@@ -822,7 +822,7 @@ od_frontend_status_t virtual_portal_write(od_client_t *client,
 					  uint32_t timeout_ms)
 {
 	const od_query_ctx_t *ctx = &client->query_ctx;
-	int has_query = portal->query != NULL || portal->query_iov_count != 0;
+	int has_query = od_portal_has_query(portal);
 	/* Preserve the write limits for backend queries and virtual replies. */
 	uint32_t write_timeout_ms = UINT32_MAX;
 	if (!has_query && (od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET) ||

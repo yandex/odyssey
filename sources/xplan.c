@@ -1884,7 +1884,7 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 	}
 
 	/* virtual_portal_write already sent and counted a replacement Query. */
-	if (portal->query == NULL && portal->query_iov_count == 0) {
+	if (!od_portal_has_query(portal)) {
 		int rc;
 		if (client->pending_begin != NULL) {
 			char *query = kiwi_header_data(machine_msg_data(msg));

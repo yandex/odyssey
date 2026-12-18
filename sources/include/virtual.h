@@ -58,6 +58,11 @@ typedef struct {
 	uint8_t txstatus_force;
 } od_virtual_portal_t;
 
+static inline int od_portal_has_query(const od_virtual_portal_t *portal)
+{
+	return portal->query != NULL || portal->query_iov_count != 0;
+}
+
 void virtual_portal_init(od_virtual_portal_t *portal);
 void virtual_portal_free(od_virtual_portal_t *portal);
 
