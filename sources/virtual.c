@@ -86,10 +86,23 @@ void virtual_portal_free(od_virtual_portal_t *portal)
 		machine_msg_free(portal->empty);
 		portal->empty = NULL;
 	}
-	if (portal->query != NULL) {
-		machine_msg_free(portal->query);
-		portal->query = NULL;
+}
+
+static void virtual_portal_query_iov_add(od_virtual_portal_t *portal,
+					 size_t offset, const char *data,
+					 size_t len)
+{
+	if (len == 0) {
+		return;
 	}
+
+	size_t index = portal->query_iov_count + offset;
+	od_assert(index < lengthof(portal->query_iov));
+	struct iovec *iov = &portal->query_iov[index];
+	portal->query_iov_count++;
+	iov->iov_base = (void *)data;
+	iov->iov_len = len;
+	portal->query_body_size += len;
 }
 
 /*
@@ -238,19 +251,10 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 						 original_appname, len, suffix,
 						 strlen(suffix));
 
-	char query[128];
-	od_snprintf(query, sizeof(query), "set application_name to \'%.*s\';",
-		    appname_len, appname);
-
-	machine_msg_t *msg;
-	msg = kiwi_fe_write_query(NULL, query, strlen(query) + 1);
-	if (msg == NULL) {
-		od_gerror(client, client->server,
-			  "can't create message to send \"%s\"", query);
-		return OD_EOOM;
-	}
-
-	portal->query = msg;
+	od_snprintf(portal->query_storage, sizeof(portal->query_storage),
+		    "set application_name to \'%.*s\';", appname_len, appname);
+	virtual_portal_query_iov_add(portal, 1, portal->query_storage,
+				     strlen(portal->query_storage) + 1);
 	return OD_SKIP;
 
 error:
@@ -700,27 +704,36 @@ static od_frontend_status_t process_vexec(od_client_t *client,
 	/* Only the name changes: PostgreSQL evaluates the argument SQL. */
 	size_t start = ctx->name_location.start;
 	size_t end = ctx->name_location.end;
-	char *rewritten;
-	if (od_asprintf(&rewritten, "%.*s %s%.*s", (int)start, query,
-			pstmt->name, (int)(query_len - end),
-			query + end) != OK_RESPONSE) {
-		return OD_EOOM;
+	if (start > end || end > query_len) {
+		return OD_ECLIENT_PROTOCOL_ERROR;
 	}
 
-	machine_msg_t *msg;
-	if (client->pending_begin) {
-		msg = kiwi_fe_write_query_join(NULL, client->pending_begin,
-					       "\n;", rewritten, NULL);
-	} else {
-		msg = kiwi_fe_write_query(NULL, rewritten,
-					  strlen(rewritten) + 1);
+	static const char begin_separator[] = "\n;";
+	static const char name_separator[] = " ";
+	static const char query_terminator[] = "";
+	size_t iov_offset = 1;
+	if (client->pending_begin != NULL) {
+		virtual_portal_query_iov_add(portal, iov_offset,
+					     client->pending_begin,
+					     strlen(client->pending_begin));
+		virtual_portal_query_iov_add(portal, iov_offset,
+					     begin_separator,
+					     sizeof(begin_separator) - 1);
 	}
-	od_free(rewritten);
-	if (msg == NULL) {
-		return OD_EOOM;
+	virtual_portal_query_iov_add(portal, iov_offset, query, start);
+	virtual_portal_query_iov_add(portal, iov_offset, name_separator,
+				     sizeof(name_separator) - 1);
+	virtual_portal_query_iov_add(portal, iov_offset, pstmt->name,
+				     strlen(pstmt->name));
+	virtual_portal_query_iov_add(portal, iov_offset, query + end,
+				     query_len - end);
+	virtual_portal_query_iov_add(portal, iov_offset, query_terminator,
+				     sizeof(query_terminator));
+
+	if (portal->query_body_size > UINT32_MAX - sizeof(kiwi_header_t)) {
+		return OD_ECLIENT_PROTOCOL_ERROR;
 	}
 
-	portal->query = msg;
 	return OD_SKIP;
 }
 
@@ -804,22 +817,27 @@ od_frontend_status_t virtual_portal_write(od_client_t *client,
 					  uint32_t timeout_ms)
 {
 	const od_query_ctx_t *ctx = &client->query_ctx;
+	int has_query = od_portal_has_query(portal);
 	/* Preserve the write limits for backend queries and virtual replies. */
 	uint32_t write_timeout_ms = UINT32_MAX;
-	if (portal->query == NULL &&
-	    (od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET) ||
-	     virtual_portal_is_error(portal))) {
+	if (!has_query && (od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET) ||
+			   virtual_portal_is_error(portal))) {
 		write_timeout_ms = 1000;
-	} else if (portal->query != NULL &&
-		   !od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET)) {
+	} else if (has_query && !od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET)) {
 		write_timeout_ms = timeout_ms;
 	}
 
 	od_server_t *server = client->server;
-	if (portal->query != NULL) {
-		int rc = od_io_write(&server->io, portal->query,
-				     write_timeout_ms,
-				     OD_WAIT_QUERY_SERVER_WRITE);
+	if (has_query) {
+		kiwi_header_t header = { .type = KIWI_FE_QUERY };
+		kiwi_header_set_size(&header,
+				     sizeof(header) + portal->query_body_size);
+		portal->query_iov[0].iov_base = &header;
+		portal->query_iov[0].iov_len = sizeof(header);
+		int rc = od_io_writev(&server->io, portal->query_iov,
+				      (int)portal->query_iov_count + 1,
+				      write_timeout_ms, 0,
+				      OD_WAIT_QUERY_SERVER_WRITE);
 		if (rc != 0) {
 			return OD_ESERVER_WRITE;
 		}

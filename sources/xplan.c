@@ -1884,22 +1884,30 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 	}
 
 	/* virtual_portal_write already sent and counted a replacement Query. */
-	if (portal->query == NULL) {
+	if (!od_portal_has_query(portal)) {
 		int rc;
 		if (client->pending_begin != NULL) {
-			const char *query = (char *)machine_msg_data(msg) +
-					    sizeof(kiwi_header_t);
+			char *query = kiwi_header_data(machine_msg_data(msg));
+			size_t begin_len = strlen(client->pending_begin);
+			size_t query_len = strlen(query) + 1;
 			/* End trailing line comments before separating statements. */
-			machine_msg_t *rewritten =
-				kiwi_fe_write_query_join(NULL,
-							 client->pending_begin,
-							 "\n;", query, NULL);
-			if (rewritten == NULL) {
-				return OD_EOOM;
-			}
-			rc = od_io_write(&server->io, rewritten, timeout_ms,
-					 OD_WAIT_QUERY_SERVER_WRITE);
-			machine_msg_free(rewritten);
+			char separator[] = "\n;";
+			size_t separator_len = sizeof(separator) - 1;
+			kiwi_header_t header = { .type = KIWI_FE_QUERY };
+			kiwi_header_set_size(&header,
+					     sizeof(header) + begin_len +
+						     separator_len + query_len);
+			struct iovec iov[] = {
+				{ .iov_base = &header,
+				  .iov_len = sizeof(header) },
+				{ .iov_base = client->pending_begin,
+				  .iov_len = begin_len },
+				{ .iov_base = separator,
+				  .iov_len = separator_len },
+				{ .iov_base = query, .iov_len = query_len },
+			};
+			rc = od_io_writev(&server->io, iov, 4, timeout_ms, 0,
+					  OD_WAIT_QUERY_SERVER_WRITE);
 		} else {
 			rc = od_io_write(&server->io, msg, timeout_ms,
 					 OD_WAIT_QUERY_SERVER_WRITE);
@@ -2134,9 +2142,8 @@ send_buf_and_run_plan(od_xplan_t *xp, od_relay_t *relay, struct iovec *iovecs,
 	if (first->type == OD_XPLAN_DEFERRED_BEGIN) {
 		/* A rejected BEGIN must not let the batch run outside a transaction. */
 		od_assert(niovecs > 1);
-		od_wait_event_start(OD_WAIT_QUERY_SERVER_WRITE);
-		int rc = od_io_writev(&server->io, iovecs, 1, timeout_ms, 0);
-		od_wait_event_end(OD_WAIT_QUERY_SERVER_WRITE);
+		int rc = od_io_writev(&server->io, iovecs, 1, timeout_ms, 0,
+				      OD_WAIT_QUERY_SERVER_WRITE);
 		if (rc == -1) {
 			return OD_ESERVER_WRITE;
 		}
@@ -2156,9 +2163,8 @@ send_buf_and_run_plan(od_xplan_t *xp, od_relay_t *relay, struct iovec *iovecs,
 		}
 	}
 
-	od_wait_event_start(OD_WAIT_QUERY_SERVER_WRITE);
-	int rc = od_io_writev(&server->io, iovecs, niovecs, timeout_ms, 0);
-	od_wait_event_end(OD_WAIT_QUERY_SERVER_WRITE);
+	int rc = od_io_writev(&server->io, iovecs, niovecs, timeout_ms, 0,
+			      OD_WAIT_QUERY_SERVER_WRITE);
 	if (rc == -1) {
 		return OD_ESERVER_WRITE;
 	}

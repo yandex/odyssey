@@ -117,8 +117,8 @@ static struct iovec iov_advance(struct iovec *iovec, int cnt, ssize_t size)
 	return ret;
 }
 
-int od_io_writev(od_io_t *io, struct iovec *iov, int iovcnt,
-		 uint32_t timeout_ms, int flags)
+static int od_io_writev_impl(od_io_t *io, struct iovec *iov, int iovcnt,
+			     uint32_t timeout_ms, int flags)
 {
 	int duplex = flags & OD_IO_WRITE_DUPLEX;
 	mm_io_set_deadline(io->io, timeout_ms);
@@ -178,6 +178,15 @@ int od_io_writev(od_io_t *io, struct iovec *iov, int iovcnt,
 	}
 
 	return 0;
+}
+
+int od_io_writev(od_io_t *io, struct iovec *iov, int iovcnt,
+		 uint32_t timeout_ms, int flags, od_wait_event_t write_event)
+{
+	od_wait_event_start(write_event);
+	int rc = od_io_writev_impl(io, iov, iovcnt, timeout_ms, flags);
+	od_wait_event_end(write_event);
+	return rc;
 }
 
 /*
