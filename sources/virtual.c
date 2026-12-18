@@ -55,8 +55,8 @@
  *
  * The builders keep the regular od_frontend_status_t contracts:
  *
- *   OD_OK       - not virtual, forward the query to the backend
- *   OD_SKIP     - write the portal's reply or replacement query
+ *   OD_OK       - send the original or rewritten query to the backend
+ *   OD_SKIP     - send the portal's reply to the client
  *   OD_ATTACH   - attach first, then retry
  */
 void virtual_portal_init(od_virtual_portal_t *portal)
@@ -235,7 +235,8 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 		od_gerror(client, client->server,
 			  "can't get peer name, errno = %d (%s)",
 			  mm_errno_get(), strerror(mm_errno_get()));
-		goto error;
+		/* Forward the original SET. */
+		return OD_OK;
 	}
 
 	if (client->server == NULL) {
@@ -255,10 +256,6 @@ static od_frontend_status_t process_set_appname(od_client_t *client,
 		    "set application_name to \'%.*s\';", appname_len, appname);
 	virtual_portal_query_iov_add(portal, 1, portal->query_storage,
 				     strlen(portal->query_storage) + 1);
-	return OD_SKIP;
-
-error:
-	/* can't handle, let pg do plain version of the query */
 	return OD_OK;
 }
 
@@ -734,7 +731,7 @@ static od_frontend_status_t process_vexec(od_client_t *client,
 		return OD_ECLIENT_PROTOCOL_ERROR;
 	}
 
-	return OD_SKIP;
+	return OD_OK;
 }
 
 static od_frontend_status_t process_vdeallocate(od_client_t *client,
@@ -808,43 +805,17 @@ static od_frontend_status_t process_vbegin(od_client_t *client,
 	return OD_SKIP;
 }
 
-/*
- * Return OD_OK after sending a replacement query so the caller reads the
- * backend response. Return OD_SKIP after replying directly to the client.
- */
-od_frontend_status_t virtual_portal_write(od_client_t *client,
-					  od_virtual_portal_t *portal,
-					  uint32_t timeout_ms)
+od_frontend_status_t
+virtual_portal_write_reply(od_client_t *client,
+			   const od_virtual_portal_t *portal)
 {
-	const od_query_ctx_t *ctx = &client->query_ctx;
-	int has_query = od_portal_has_query(portal);
-	/* Preserve the write limits for backend queries and virtual replies. */
 	uint32_t write_timeout_ms = UINT32_MAX;
-	if (!has_query && (od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET) ||
-			   virtual_portal_is_error(portal))) {
+	if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET) ||
+	    virtual_portal_is_error(portal)) {
 		write_timeout_ms = 1000;
-	} else if (has_query && !od_query_ctx_has(ctx, OD_QUERY_CTX_IS_SET)) {
-		write_timeout_ms = timeout_ms;
 	}
 
 	od_server_t *server = client->server;
-	if (has_query) {
-		kiwi_header_t header = { .type = KIWI_FE_QUERY };
-		kiwi_header_set_size(&header,
-				     sizeof(header) + portal->query_body_size);
-		portal->query_iov[0].iov_base = &header;
-		portal->query_iov[0].iov_len = sizeof(header);
-		int rc = od_io_writev(&server->io, portal->query_iov,
-				      (int)portal->query_iov_count + 1,
-				      write_timeout_ms, 0,
-				      OD_WAIT_QUERY_SERVER_WRITE);
-		if (rc != 0) {
-			return OD_ESERVER_WRITE;
-		}
-		od_server_sync_request(server, 1);
-		return OD_OK;
-	}
-
 	uint8_t txstatus = 'I';
 	if (server != NULL) {
 		txstatus = server->is_transaction ? 'T' : 'I';
@@ -886,7 +857,7 @@ od_frontend_status_t virtual_portal_write(od_client_t *client,
 		return OD_ECLIENT_WRITE;
 	}
 
-	return OD_SKIP;
+	return OD_OK;
 }
 
 /*

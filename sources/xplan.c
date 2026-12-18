@@ -1867,10 +1867,23 @@ static od_frontend_status_t proxy_until_command_complete(od_client_t *client,
 static od_frontend_status_t write_query_to_server(od_client_t *client,
 						  od_server_t *server,
 						  machine_msg_t *msg,
+						  od_virtual_portal_t *portal,
 						  uint32_t timeout_ms)
 {
 	int rc;
-	if (client->pending_begin != NULL) {
+	if (od_portal_has_query(portal)) {
+		if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET)) {
+			timeout_ms = UINT32_MAX;
+		}
+		kiwi_header_t header = { .type = KIWI_FE_QUERY };
+		kiwi_header_set_size(&header,
+				     sizeof(header) + portal->query_body_size);
+		portal->query_iov[0].iov_base = &header;
+		portal->query_iov[0].iov_len = sizeof(header);
+		rc = od_io_writev(&server->io, portal->query_iov,
+				  (int)portal->query_iov_count + 1, timeout_ms,
+				  0, OD_WAIT_QUERY_SERVER_WRITE);
+	} else if (client->pending_begin != NULL) {
 		char *query = kiwi_header_data(machine_msg_data(msg));
 		size_t begin_len = strlen(client->pending_begin);
 		size_t query_len = strlen(query) + 1;
@@ -1908,10 +1921,7 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 				       uint32_t timeout_ms)
 {
 	if (status == OD_SKIP) {
-		status = virtual_portal_write(client, portal, timeout_ms);
-		if (status == OD_SKIP) {
-			return OD_OK;
-		}
+		return virtual_portal_write_reply(client, portal);
 	}
 	if (status != OD_OK) {
 		return status;
@@ -1920,12 +1930,9 @@ od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
 		return OD_ATTACH;
 	}
 
-	/* virtual_portal_write already sent and counted a replacement Query. */
-	if (!od_portal_has_query(portal)) {
-		status = write_query_to_server(client, server, msg, timeout_ms);
-		if (status != OD_OK) {
-			return status;
-		}
+	status = write_query_to_server(client, server, msg, portal, timeout_ms);
+	if (status != OD_OK) {
+		return status;
 	}
 
 	od_stat_query_start(&server->stats_state);

@@ -65,9 +65,9 @@ static inline int od_portal_has_query(const od_virtual_portal_t *portal)
 void virtual_portal_init(od_virtual_portal_t *portal);
 void virtual_portal_free(od_virtual_portal_t *portal);
 
-od_frontend_status_t virtual_portal_write(od_client_t *client,
-					  od_virtual_portal_t *portal,
-					  uint32_t timeout_ms);
+od_frontend_status_t
+virtual_portal_write_reply(od_client_t *client,
+			   const od_virtual_portal_t *portal);
 
 od_frontend_status_t try_virtual_process_query(od_client_t *client,
 					       const char *query,
