@@ -921,6 +921,23 @@ attach_to_first(od_client_t *client, kiwi_params_t *route_params,
 		}
 	}
 
+	/*
+	 * no candidate survived the host filter, so not a single
+	 * attach attempt was made and there was no chance to drop
+	 * a server left attached by a previous failed attempt (or
+	 * by a previous storage of a failover listen)
+	 *
+	 * for the attach error statuses the cleanup expects the
+	 * client to hold no server, so the stale one has to be
+	 * dropped here
+	 */
+	if (client->server != NULL &&
+	    (status == OD_EATTACH ||
+	     status == OD_EATTACH_TOO_MANY_CONNECTIONS ||
+	     status == OD_EATTACH_TARGET_SESSION_ATTRS_MISMATCH)) {
+		od_router_close(client->global->router, client);
+	}
+
 	return status;
 }
 
@@ -3356,6 +3373,33 @@ static void od_frontend_on_client_disconnect(od_frontend_status_t status,
 	od_router_detach(router, client);
 }
 
+/*
+ * the attach path is expected to leave no server attached to the
+ * client when it returns an attach error status, yet a stale server
+ * is not a reason to crash the whole process: drop it here and let
+ * the client receive the error
+ *
+ * the cleanup must leave the client with no server anyway, the
+ * following od_router_unroute() expects so
+ */
+static inline void
+od_frontend_cleanup_drop_stale_server(od_instance_t *instance,
+				      od_client_t *client,
+				      od_frontend_status_t status)
+{
+	od_server_t *server = client->server;
+	if (server == NULL) {
+		return;
+	}
+
+	od_error(&instance->logger, client, server,
+		 "attach ended with %s while the client still holds the "
+		 "server, closing the stale server connection",
+		 od_frontend_status_to_str(status));
+
+	od_router_close(client->global->router, client);
+}
+
 static void od_frontend_cleanup(od_client_t *client,
 				od_frontend_status_t status,
 				od_error_logger_t *l)
@@ -3419,14 +3463,14 @@ static void od_frontend_cleanup(od_client_t *client,
 		break;
 
 	case OD_EATTACH:
-		od_assert(server == NULL);
+		od_frontend_cleanup_drop_stale_server(instance, client, status);
 		od_assert(client->route != NULL);
 		od_frontend_fatal(client, KIWI_CONNECTION_FAILURE,
 				  "failed to get remote server connection");
 		break;
 
 	case OD_EATTACH_TOO_MANY_CONNECTIONS:
-		od_assert(server == NULL);
+		od_frontend_cleanup_drop_stale_server(instance, client, status);
 		od_assert(client->route != NULL);
 		od_frontend_fatal(
 			client, KIWI_TOO_MANY_CONNECTIONS,
@@ -3440,7 +3484,7 @@ static void od_frontend_cleanup(od_client_t *client,
 		break;
 
 	case OD_EATTACH_TARGET_SESSION_ATTRS_MISMATCH:
-		od_assert(server == NULL);
+		od_frontend_cleanup_drop_stale_server(instance, client, status);
 		od_assert(client->route != NULL);
 
 		od_target_session_attrs_t attrs = attach_effective_tsa(client);
