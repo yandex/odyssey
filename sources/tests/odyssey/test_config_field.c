@@ -2,6 +2,7 @@
 #include <tests/odyssey_test.h>
 
 #include <config.h>
+#include <cfg/model.h>
 
 #define FORMAT_BUF_SIZE 256
 
@@ -234,6 +235,128 @@ static void test_format_duration(void)
 	format_fail("workers", "10s", FORMAT_BUF_SIZE);
 }
 
+static void test_duplicate_int_field(void)
+{
+	od_cfg_diag_list_t diags;
+	od_cfg_diag_list_init(&diags);
+
+	od_cfg_int_field_t field = {
+		.value = 0,
+		.seen = { 0 },
+	};
+	od_cfg_location_t first =
+		od_cfg_location_empty("odyssey.conf");
+	od_cfg_location_t duplicate =
+		od_cfg_location_empty("odyssey.conf");
+	first.first_line = 10;
+	duplicate.first_line = 20;
+
+	test(od_cfg_set_int(&diags, &field, 4, first, "workers") == 0);
+	test(field.value == 4);
+	test(field.seen.is_set);
+
+	test(od_cfg_set_int(&diags, &field, 8, duplicate, "workers") == -1);
+	test(field.value == 4);
+	test(diags.count == 1);
+	test(diags.items[0].level == OD_CFG_DIAG_ERROR);
+	test(strcmp(diags.items[0].message,
+		    "duplicate option 'workers'") == 0);
+	test(diags.items[0].location.first_line == 20);
+
+	od_cfg_seen_free(&field.seen);
+	od_cfg_diag_list_free(&diags);
+}
+
+static void test_duplicate_bool_field(void)
+{
+	od_cfg_diag_list_t diags;
+	od_cfg_diag_list_init(&diags);
+
+	od_cfg_bool_field_t field = {
+		.value = 0,
+		.seen = { 0 },
+	};
+	od_cfg_location_t first = od_cfg_location_empty("odyssey.conf");
+	od_cfg_location_t duplicate = od_cfg_location_empty("odyssey.conf");
+	first.first_line = 30;
+	duplicate.first_line = 40;
+
+	test(od_cfg_set_bool(&diags, &field, 1, first, "log_debug") == 0);
+	test(field.value == 1);
+
+	test(od_cfg_set_bool(&diags, &field, 0, duplicate, "log_debug") == -1);
+	test(field.value == 1);
+	test(diags.count == 1);
+	test(strcmp(diags.items[0].message,
+		    "duplicate option 'log_debug'") == 0);
+	test(diags.items[0].location.first_line == 40);
+	test(field.seen.location.first_line == 30);
+
+	od_cfg_seen_free(&field.seen);
+	od_cfg_diag_list_free(&diags);
+}
+
+static void test_duplicate_u64_field(void)
+{
+	od_cfg_diag_list_t diags;
+	od_cfg_diag_list_init(&diags);
+
+	od_cfg_u64_field_t field = {
+		.value = 0,
+		.seen = { 0 },
+	};
+	od_cfg_location_t first = od_cfg_location_empty("odyssey.conf");
+	od_cfg_location_t duplicate = od_cfg_location_empty("odyssey.conf");
+
+	test(od_cfg_set_u64(&diags, &field, 100, first,
+			    "backend_connect_timeout") == 0);
+	test(field.value == 100);
+
+	test(od_cfg_set_u64(&diags, &field, 200, duplicate,
+			    "backend_connect_timeout") == -1);
+	test(field.value == 100);
+	test(diags.count == 1);
+	test(strcmp(diags.items[0].message,
+		    "duplicate option 'backend_connect_timeout'") == 0);
+
+	od_cfg_seen_free(&field.seen);
+	od_cfg_diag_list_free(&diags);
+}
+
+static void test_duplicate_string_field(void)
+{
+	od_cfg_diag_list_t diags;
+	od_cfg_diag_list_init(&diags);
+
+	od_cfg_string_field_t field = {
+		.value = NULL,
+		.seen = { 0 },
+	};
+	od_cfg_location_t first = od_cfg_location_empty("odyssey.conf");
+	od_cfg_location_t duplicate = od_cfg_location_empty("odyssey.conf");
+
+	char *first_value = od_strdup("primary");
+	char *duplicate_value = od_strdup("secondary");
+	test(first_value != NULL);
+	test(duplicate_value != NULL);
+
+	test(od_cfg_set_string(&diags, &field, first_value, first,
+			       "log_format") == 0);
+	test(strcmp(field.value, "primary") == 0);
+
+	test(od_cfg_set_string(&diags, &field, duplicate_value, duplicate,
+			       "log_format") == -1);
+	test(strcmp(field.value, "primary") == 0);
+	test(diags.count == 1);
+	test(strcmp(diags.items[0].message,
+		    "duplicate option 'log_format'") == 0);
+
+	od_free(field.value);
+	field.value = NULL;
+	od_cfg_seen_free(&field.seen);
+	od_cfg_diag_list_free(&diags);
+}
+
 void odyssey_test_config_field(void)
 {
 	test_field_by_key();
@@ -245,4 +368,8 @@ void odyssey_test_config_field(void)
 	test_format_io_method();
 	test_format_buffer_bounds();
 	test_format_duration();
+	test_duplicate_int_field();
+	test_duplicate_bool_field();
+	test_duplicate_u64_field();
+	test_duplicate_string_field();
 }
