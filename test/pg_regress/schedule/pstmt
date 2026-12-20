@@ -1,5 +1,6 @@
 test: switch_backend
 test: close_across_switch
+test: close_failed_tx
 test: deallocate_across_switch
 test: shared_backend
 test: sql_execute
