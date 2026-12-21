@@ -1306,6 +1306,9 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 				status =
 					plan_error_tx_describe(xp, client, msg);
 				break;
+			case KIWI_FE_CLOSE:
+				status = plan_close(relay, xp, m);
+				break;
 			default:
 				status = xplan_append_fwd_no_delta(xp, msg,
 								   NULL);
