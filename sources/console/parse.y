@@ -115,6 +115,7 @@ typedef int od_console_yyltype_t;
 %token KW_SHOW
 %token KW_KILL_CLIENT
 %token KW_RELOAD
+%token KW_RECONNECT
 %token KW_LOAD
 %token KW_PAUSE
 %token KW_RESUME
@@ -154,6 +155,7 @@ typedef int od_console_yyltype_t;
 %type <str> set_value
 %type <str> col_id
 %type <str> opt_show_arg
+%type <str> opt_drop_storage
 
 %destructor { /* arena-allocated, no-op */ } <str>
 %destructor { od_console_node_free($$); } <node>
@@ -382,18 +384,33 @@ set_value:
 	;
 
 /*
- * DROP SERVERS
+ * DROP SERVERS [storage]
  */
 drop_stmt:
-	  KW_DROP KW_SERVERS
+	  KW_DROP KW_SERVERS opt_drop_storage
 		{
 			od_console_drop_stmt_t *n =
 				ALLOC_NODE(ctx, drop, OD_CONSOLE_NODE_TYPE_DROP_STMT);
 			if (n == NULL) YYABORT;
 			n->target = OD_CONSOLE_DROP_SERVERS;
-			n->path   = NULL;
+			n->storage = $3; $3 = NULL;
 			$$ = (od_console_node_t *)n;
 		}
+	| KW_RECONNECT opt_drop_storage
+		{
+			od_console_drop_stmt_t *n =
+				ALLOC_NODE(ctx, drop, OD_CONSOLE_NODE_TYPE_DROP_STMT);
+			if (n == NULL) YYABORT;
+			n->target = OD_CONSOLE_DROP_SERVERS;
+			n->storage = $2; $2 = NULL;
+			$$ = (od_console_node_t *)n;
+		}
+	;
+
+opt_drop_storage:
+	  %empty  { $$ = NULL; }
+	| col_id  { $$ = $1; $1 = NULL; }
+	| SCONST  { $$ = $1; $1 = NULL; }
 	;
 
 /*
