@@ -210,13 +210,14 @@ static inline int od_console_show_help(machine_msg_t *stream)
 		"\tSHOW BACKEND_RESET_STATS\n"
 		"\tKILL_CLIENT <client_id>\n"
 		"\tRELOAD\n"
+		"\tRECONNECT [storage]\n"
 		"\tGC\n"
 		"\tPAUSE\n"
 		"\tRESUME\n"
 		"\tSET key=arg\n"
 		"\tALTER SYSTEM SET key = value|RESET key|RESET ALL\n"
 		"\tCREATE <module_path>\n"
-		"\tDROP SERVERS|MODULE <servers>|<module>";
+		"\tDROP SERVERS [storage]|MODULE <servers>|<module>";
 	stream = kiwi_be_write_notice_console_usage(stream, message);
 
 	int rc = kiwi_be_write_complete(stream, "SHOW", 5);
@@ -2897,6 +2898,13 @@ static inline od_retcode_t od_console_drop_server(od_route_t *route,
 {
 	od_route_lock(route);
 
+	const char *storage = argv[0];
+	if (storage != NULL &&
+	    strcmp(route->rule->storage->name, storage) != 0) {
+		od_route_unlock(route);
+		return OK_RESPONSE;
+	}
+
 	od_route_server_pool_foreach_locked(route, OD_SERVER_ACTIVE,
 					    od_console_drop_server_cb, argv);
 
@@ -2908,14 +2916,11 @@ static inline od_retcode_t od_console_drop_server(od_route_t *route,
 }
 
 static inline od_retcode_t od_console_drop_servers(od_client_t *client,
-						   machine_msg_t *stream)
+						   const char *storage)
 {
-	(void)client;
-	od_assert(stream);
-
 	od_router_t *router = client->global->router;
 
-	void *argv[] = { stream };
+	void *argv[] = { (void *)storage };
 	od_router_foreach(router, od_console_drop_server, argv);
 	return OK_RESPONSE;
 }
@@ -3162,7 +3167,7 @@ int od_console_query(od_client_t *client, od_tuple_table_slot_t *tts,
 		od_console_drop_stmt_t *n = (od_console_drop_stmt_t *)ast;
 		switch (n->target) {
 		case OD_CONSOLE_DROP_SERVERS:
-			rc = od_console_drop_servers(client, stream);
+			rc = od_console_drop_servers(client, n->storage);
 			break;
 		default:
 			goto bad_query;

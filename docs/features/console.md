@@ -49,6 +49,17 @@ without restarting Odyssey.
 
 `reload`
 
+## drop servers
+
+Mark backend connections using the specified storage to close when released.
+If the storage is omitted, connections for all storages are marked. Active
+connections close when their clients release them; idle connections are closed
+by the router cleanup.
+
+`drop servers [storage]`
+
+`reconnect [storage]` is an alias for `drop servers [storage]`.
+
 ## alter system
 
 This command saves global configuration changes, like `ALTER SYSTEM`

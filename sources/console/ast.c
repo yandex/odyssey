@@ -86,6 +86,11 @@ int od_console_node_print(const od_console_node_t *node, char *buf,
 			(const od_console_drop_stmt_t *)node;
 		switch (n->target) {
 		case OD_CONSOLE_DROP_SERVERS:
+			if (n->storage != NULL) {
+				return snprintf(buf, buflen,
+						"(drop servers %s)",
+						n->storage);
+			}
 			return snprintf(buf, buflen, "(drop servers)");
 		}
 		return snprintf(buf, buflen, "(drop unknown)");
