@@ -37,6 +37,7 @@ typedef enum {
 	KIWI_VAR_TRANSACTION_ISOLATION,
 	KIWI_VAR_TRANSACTION_READ_ONLY,
 	KIWI_VAR_IDLE_SESSION_TIMEOUT,
+	KIWI_VAR_TRANSACTION_TIMEOUT,
 	KIWI_VAR_IS_HOT_STANDBY,
 	KIWI_VAR_ROLE,
 	KIWI_VAR_SPQRGUARD_PREVENT_DISTRIBUTED_TABLE_MODIFY,
@@ -224,6 +225,8 @@ static inline void kiwi_vars_init(kiwi_vars_t *vars)
 		      "transaction_read_only", sizeof("transaction_read_only"));
 	kiwi_var_init(&vars->vars[KIWI_VAR_IDLE_SESSION_TIMEOUT],
 		      "idle_session_timeout", sizeof("idle_session_timeout"));
+	kiwi_var_init(&vars->vars[KIWI_VAR_TRANSACTION_TIMEOUT],
+		      "transaction_timeout", sizeof("transaction_timeout"));
 	kiwi_var_init(&vars->vars[KIWI_VAR_GP_SESSION_ROLE], "gp_session_role",
 		      sizeof("gp_session_role"));
 	kiwi_var_init(&vars->vars[KIWI_VAR_IS_HOT_STANDBY], "is_hot_standby",
