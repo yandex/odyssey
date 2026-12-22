@@ -242,8 +242,11 @@ void kiwi_test_vars_cas(void)
 			   sizeof("\"my-schema\", public")) == 0);
 	test(kiwi_vars_set(&client, KIWI_VAR_TRANSACTION_ISOLATION,
 			   "serializable", sizeof("serializable")) == 0);
+	test(kiwi_vars_set(&client, KIWI_VAR_TRANSACTION_TIMEOUT, "30s",
+			   sizeof("30s")) == 0);
 	const char *expected =
 		"SET transaction_isolation=E'serializable';"
+		"SET transaction_timeout=E'30s';"
 		"SELECT pg_catalog.set_config('search_path',E'\"my-schema\", public',false);";
 	test(kiwi_vars_cas(&client, &server, &query, query_buf,
 			   sizeof(query_buf), 1,
