@@ -187,7 +187,20 @@ static void storage_free_now(od_rule_storage_t *storage)
 
 	od_storage_balancing_destroy(&storage->balancing);
 
+	mm_sem_destroy(&storage->routing_sem);
+
 	od_free(storage);
+}
+
+int od_storage_routing_slot_acquire(od_rule_storage_t *storage,
+				    uint32_t timeout_ms)
+{
+	return mm_sem_timedwait(&storage->routing_sem, timeout_ms);
+}
+
+void od_storage_routing_slot_release(od_rule_storage_t *storage)
+{
+	mm_sem_post(&storage->routing_sem);
 }
 
 void od_rules_storage_unref(od_rule_storage_t *storage)

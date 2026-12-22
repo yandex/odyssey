@@ -20,8 +20,6 @@ struct od_router {
 	od_route_pool_t route_pool;
 	/* clients */
 	atomic_uint_fast64_t clients;
-	/* servers */
-	atomic_uint_fast64_t servers_routing;
 	/* error logging */
 	od_error_logger_t *router_err_logger;
 
@@ -62,7 +60,7 @@ od_router_status_t od_router_route(od_router_t *router, od_client_t *client);
 void od_router_unroute(od_router_t *, od_client_t *);
 
 /* timeout_ms == 0 waits without a limit */
-od_router_status_t od_router_attach(od_router_t *, od_client_t *, bool,
+od_router_status_t od_router_attach(od_client_t *, bool,
 				    od_storage_endpoint_t *, int immediate,
 				    uint64_t timeout_ms);
 /* returns 1 if someone was signalled, 0 otherwise */

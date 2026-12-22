@@ -603,7 +603,7 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 				pool_timeout_ms == 0 ?
 					0 :
 					pool_timeout_ms - waited_ms;
-			status = od_router_attach(router, client, wait_for_idle,
+			status = od_router_attach(client, wait_for_idle,
 						  endpoint, immediate,
 						  timeout_ms);
 		}
@@ -657,13 +657,17 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 				return OD_ESERVER_SOFT_OOM;
 			}
 
-			atomic_fetch_add(&router->servers_routing, 1);
-
+			/*
+			 * The storage routing slot (server_max_routing) was
+			 * acquired in od_router_try_create_new_server before
+			 * this server object was created; release it now that
+			 * the connection attempt is over.
+			 */
 			od_assert(client->source != NULL);
 			rc = od_backend_connect(server, route_params, client,
 						storage);
 
-			atomic_fetch_sub(&router->servers_routing, 1);
+			od_server_release_routing_slot(server);
 			if (rc == NOT_OK_RESPONSE) {
 				/* In case of 'too many connections' error, retry attach attempt by
 				* waiting for a idle server connection for pool_timeout ms

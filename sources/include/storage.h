@@ -7,6 +7,7 @@
  */
 
 #include <machinarium/spinlock.h>
+#include <machinarium/sem.h>
 
 #include <kiwi/kiwi.h>
 
@@ -87,6 +88,7 @@ struct od_rule_storage {
 	int port; /* default port */
 
 	int server_max_routing;
+	mm_sem_t routing_sem;
 	od_storage_watchdog_t *watchdog;
 	int64_t watchdog_coro_id;
 
@@ -106,6 +108,15 @@ od_rule_storage_t *od_rules_storage_allocate(void);
 od_rule_storage_t *od_rules_storage_ref(od_rule_storage_t *s);
 
 void od_rules_storage_unref(od_rule_storage_t *);
+
+/*
+ * Throttle of concurrent server connection logins per storage
+ * (server_max_routing). Wait is event-driven (mm_sem_t), no busyloop.
+ * timeout_ms == UINT32_MAX waits without a limit.
+ */
+int od_storage_routing_slot_acquire(od_rule_storage_t *, uint32_t timeout_ms);
+
+void od_storage_routing_slot_release(od_rule_storage_t *);
 
 od_storage_endpoint_t *od_storage_find_endpoint(od_rule_storage_t *storage,
 						const od_address_t *address);

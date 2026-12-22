@@ -63,6 +63,14 @@ struct od_server {
 	/* A counted connection may leave its pool before its socket is closed. */
 	bool stats_connected;
 
+	/*
+	 * The storage routing semaphore slot (server_max_routing) was
+	 * acquired for this server before its connection was established
+	 * and must be released once it is no longer needed (after connect
+	 * or when the server is dropped without connecting).
+	 */
+	bool routing_slot_held;
+
 	od_global_t *global;
 	int offline;
 	uint64_t init_time_us;
@@ -163,3 +171,4 @@ static inline int od_server_synchronized(od_server_t *server)
 od_server_pool_t *od_server_pool(od_server_t *server);
 const od_address_t *od_server_pool_address(od_server_t *server);
 void od_server_set_pool_state(od_server_t *server, od_server_state_t state);
+void od_server_release_routing_slot(od_server_t *server);

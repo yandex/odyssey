@@ -20,8 +20,8 @@ od_attach_extended_endpoint(od_instance_t *instance, od_router_t *router,
 {
 	od_router_status_t status;
 
-	status = od_router_attach(router, client, 0 /* wait for idle */,
-				  endpoint, 0 /* wait if needed */,
+	status = od_router_attach(client, 0 /* wait for idle */, endpoint,
+				  0 /* wait if needed */,
 				  client->route->rule->pool->timeout_ms);
 	od_debug(&instance->logger, client, NULL,
 		 "attaching service client to backend connection status: %s",
@@ -45,6 +45,7 @@ od_attach_extended_endpoint(od_instance_t *instance, od_router_t *router,
 	if (od_backend_not_connected(server)) {
 		od_rule_storage_t *storage = client->rule->storage;
 		int rc = od_backend_connect(server, NULL, client, storage);
+		od_server_release_routing_slot(server);
 		if (rc == NOT_OK_RESPONSE) {
 			od_router_close(router, client);
 			od_storage_endpoint_status_set_dead(&endpoint->status);

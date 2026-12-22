@@ -13,6 +13,7 @@
 #include <pstmt.h>
 #include <multi_pool.h>
 #include <route.h>
+#include <storage.h>
 
 void od_server_stat_close(od_server_t *server)
 {
@@ -26,8 +27,23 @@ void od_server_stat_close(od_server_t *server)
 	server->stats_connected = false;
 }
 
+void od_server_release_routing_slot(od_server_t *server)
+{
+	if (!server->routing_slot_held) {
+		return;
+	}
+	server->routing_slot_held = false;
+	/* endpoint is still set here: the slot is released before the
+	 * storage reference is dropped in the UNDEF transition */
+	if (server->endpoint != NULL) {
+		od_storage_routing_slot_release(server->endpoint->storage);
+	}
+}
+
 void od_server_free(od_server_t *server)
 {
+	od_server_release_routing_slot(server);
+
 	od_server_stat_close(server);
 	kiwi_vars_free(&server->vars);
 
@@ -107,6 +123,7 @@ void od_server_set_pool_state(od_server_t *server, od_server_state_t state)
 
 	if (state == OD_SERVER_UNDEF) {
 		/* Account before removal can make the owning route eligible for GC. */
+		od_server_release_routing_slot(server);
 		od_server_stat_close(server);
 		server->pool_element = NULL;
 		if (server->endpoint != NULL) {

@@ -2097,6 +2097,14 @@ int od_rules_validate(od_rules_t *rules, od_config_t *config,
 		if (storage->server_max_routing == 0) {
 			storage->server_max_routing = config->workers;
 		}
+
+		/*
+		 * Every storage that becomes live passes through validate
+		 * before rules are published, so it is safe to initialize
+		 * the routing semaphore here (no waiters yet).
+		 */
+		mm_sem_init(&storage->routing_sem,
+			    (uint64_t)storage->server_max_routing);
 		if (storage->type == NULL) {
 			od_error(logger, NULL, NULL,
 				 "storage '%s': no type is specified",
