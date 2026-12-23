@@ -90,7 +90,9 @@ CREATE OR REPLACE VIEW odyssey.pools AS
     );
 
 CREATE OR REPLACE VIEW odyssey.servers AS
-    SELECT * FROM dblink('odyssey', 'show servers') AS
+    SELECT type, "user", database, state, addr, port, local_addr, local_port,
+           wait, wait_us, connect_time, request_time, ptr, link, remote_pid, tls, "offline"
+    FROM dblink('odyssey', 'show servers') AS
     _(
         type text,
         "user" text,
@@ -100,10 +102,10 @@ CREATE OR REPLACE VIEW odyssey.servers AS
         port int,
         local_addr text,
         local_port int,
-        wait int,
-        wait_us int,
         connect_time timestamp with time zone,
         request_time timestamp with time zone,
+        wait int,
+        wait_us int,
         ptr text,
         link text,
         remote_pid int,
