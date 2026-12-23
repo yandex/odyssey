@@ -9,3 +9,4 @@ test: rollback_error_tx_switch
 test: error_tx_reparse
 test: unnamed_rollback_cycles
 test: unnamed_bind_after_rollback
+test: shadow_parse_error
