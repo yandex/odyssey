@@ -38,6 +38,7 @@ struct mm_coroutine {
 	mm_list_t link_join;
 	mm_list_t link;
 	char name[MM_COROUTINE_MAX_NAME_LEN + 1];
+	void *private_data;
 #ifdef MM_MEM_PROF
 	uint64_t allocated_bytes;
 	uint64_t freed_bytes;
