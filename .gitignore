@@ -20,6 +20,7 @@ sources/machinarium/benchmark/benchmark_channel
 sources/machinarium/benchmark/benchmark_channel_shared
 build/
 build-asan/
+build-tsan/
 cmake-build-debug/
 test/shell-test/odyssey
 tmp/

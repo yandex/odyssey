@@ -96,6 +96,14 @@ int mm_wait_list_waitv(mm_wait_list_t **wait_lists, size_t count,
 		       uint32_t timeout_ms);
 
 /*
+ * spurious wakeups are possible
+ * 0 - wait success, -1 + errno code - some error
+ */
+int mm_wait_list_select2(mm_wait_list_t *wl_a, uint64_t expected_a,
+			 mm_wait_list_t *wl_b, uint64_t expected_b,
+			 uint32_t timeout_ms);
+
+/*
  * Cheap racy check, to be used as a fast path right after the futex word
  * was changed by the caller (e.g. mutex unlock):
  *
