@@ -294,3 +294,69 @@ int mm_wait_list_waitv(mm_wait_list_t **wait_lists, size_t count,
 	}
 	return 0;
 }
+
+int mm_wait_list_select2(mm_wait_list_t *wl_a, uint64_t expected_a,
+			 mm_wait_list_t *wl_b, uint64_t expected_b,
+			 uint32_t timeout_ms)
+{
+	if (mm_unlikely(wl_a == wl_b)) {
+		abort();
+	}
+
+	/* avoid ABBA deadlock */
+	if ((uintptr_t)wl_a > (uintptr_t)wl_b) {
+		return mm_wait_list_select2(wl_b, expected_b, wl_a, expected_a,
+					    timeout_ms);
+	}
+
+	mm_spinlock_lock(&wl_a->lock);
+	mm_spinlock_lock(&wl_b->lock);
+
+#define word_check(wl, val) \
+	((wl)->word != NULL && atomic_load((wl)->word) != (val))
+
+	if (word_check(wl_a, expected_a) || word_check(wl_b, expected_b)) {
+		goto again;
+	}
+
+	mm_event_t shared_event;
+	mm_sleepy_t a_sleepy;
+	mm_sleepy_t b_sleepy;
+
+	init_sleepy(&a_sleepy, NULL, &shared_event);
+	init_sleepy(&b_sleepy, NULL, &shared_event);
+	add_sleepy(wl_a, &a_sleepy);
+	add_sleepy(wl_b, &b_sleepy);
+	mm_eventmgr_add(&mm_self->event_mgr, &shared_event);
+
+	/* see compare_wait() */
+	if (word_check(wl_a, expected_a) || word_check(wl_b, expected_b)) {
+		release_sleepy(wl_a, &a_sleepy);
+		release_sleepy(wl_b, &b_sleepy);
+		mm_eventmgr_remove(&mm_self->event_mgr, &shared_event);
+		goto again;
+	}
+
+#undef word_check
+
+	mm_spinlock_unlock(&wl_b->lock);
+	mm_spinlock_unlock(&wl_a->lock);
+
+	(void)mm_eventmgr_wait(&mm_self->event_mgr, &shared_event, timeout_ms);
+
+	release_sleepy_with_lock(wl_a, &a_sleepy);
+	release_sleepy_with_lock(wl_b, &b_sleepy);
+
+	int status = shared_event.call.status;
+	mm_errno_set(status);
+	if (status != 0) {
+		return -1;
+	}
+	return 0;
+
+again:
+	mm_spinlock_unlock(&wl_b->lock);
+	mm_spinlock_unlock(&wl_a->lock);
+	mm_errno_set(EAGAIN);
+	return -1;
+}
