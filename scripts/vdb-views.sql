@@ -100,10 +100,10 @@ CREATE OR REPLACE VIEW odyssey.servers AS
         port int,
         local_addr text,
         local_port int,
-        wait int,
-        wait_us int,
         connect_time timestamp with time zone,
         request_time timestamp with time zone,
+        wait int,
+        wait_us int,
         ptr text,
         link text,
         remote_pid int,
@@ -126,10 +126,15 @@ CREATE OR REPLACE VIEW odyssey.pools_extended AS
         maxwait int,
         maxwait_us int,
         pool_mode text,
-        bytes_received int,
-        bytes_sent int,
+        bytes_received bigint,
+        bytes_sent bigint,
         tcp_conn_count int,
-        cl_queue int
+        cl_queue int,
+        client_connections bigint,
+        client_disconnections bigint,
+        server_connections bigint,
+        server_disconnections bigint,
+        server_detaches bigint
     );
 
 CREATE OR REPLACE VIEW odyssey.listen AS
