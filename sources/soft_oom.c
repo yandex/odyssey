@@ -864,6 +864,26 @@ static inline int od_soft_oom_probabilistic_kill_client_cb(od_client_t *client,
 		  "mark client for disconnection due to soft OOM");
 
 	od_client_kill(client);
+
+	if (client->kill_event != NULL) {
+		while (mm_eventfd_write(client->kill_event, 0) == -1) {
+			int err = machine_errno();
+
+			if (err == EINTR) {
+				continue;
+			}
+
+			if (err != EAGAIN) {
+				od_gerror(
+					client, NULL,
+					"failed to signal client kill event: %s",
+					strerror(err));
+			}
+
+			break;
+		}
+	}
+
 	(*killed_count)++;
 
 	return 0;

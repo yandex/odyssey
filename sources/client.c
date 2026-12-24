@@ -91,6 +91,8 @@ void od_client_init(od_client_t *client)
 	client->backend_pin_listen = false;
 	client->opportunistic_acquire = false;
 	od_address_init(&client->execute_on_host);
+
+	client->kill_event = NULL;
 }
 
 int od_client_pending_begin_set(od_client_t *client, const char *query)
@@ -154,6 +156,11 @@ void od_client_free(od_client_t *client)
 	machine_msg_free_safe(client->startup_raw);
 
 	od_address_destroy(&client->execute_on_host);
+
+	if (client->kill_event) {
+		mm_eventfd_destroy(client->kill_event);
+		od_free(client->kill_event);
+	}
 
 	od_free(client);
 }
