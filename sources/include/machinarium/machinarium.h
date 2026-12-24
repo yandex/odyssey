@@ -154,6 +154,8 @@ MACHINE_API int machine_cancel(uint64_t coroutine_id);
 
 MACHINE_API int machine_cancelled(void);
 
+MACHINE_API void **machine_coroutine_private(void);
+
 /*
  * An expired wait deadline on a live connection: the kernel error
  * latched on the io, or consumed by a read that then dropped the

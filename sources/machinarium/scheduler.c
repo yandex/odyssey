@@ -96,6 +96,7 @@ void mm_scheduler_new(mm_scheduler_t *scheduler, mm_coroutine_t *coroutine,
 	coroutine->id = scheduler->id_seq++;
 	coroutine->function = function;
 	coroutine->function_arg = arg;
+	coroutine->private_data = NULL;
 	mm_context_create(&coroutine->context, &coroutine->stack,
 			  mm_scheduler_main, coroutine);
 #ifdef HAVE_TSAN

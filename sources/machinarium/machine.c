@@ -434,6 +434,12 @@ MACHINE_API int machine_cancelled(void)
 	return coroutine->cancel > 0;
 }
 
+MACHINE_API void **machine_coroutine_private(void)
+{
+	mm_coroutine_t *coroutine = mm_scheduler_current(&mm_self->scheduler);
+	return &coroutine->private_data;
+}
+
 MACHINE_API int machine_timedout(mm_io_t *io)
 {
 	/*
