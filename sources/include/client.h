@@ -10,6 +10,7 @@
 
 #include <machinarium/machinarium.h>
 #include <machinarium/ds/hm.h>
+#include <machinarium/eventfd.h>
 
 #include <stdatomic.h>
 #include <pool.h>
@@ -140,6 +141,8 @@ struct od_client {
 	int parser_mode;
 
 	char peer_ip[INET6_ADDRSTRLEN];
+
+	mm_eventfd_t *kill_event;
 };
 
 static inline od_retcode_t od_client_init_hm(od_client_t *client)

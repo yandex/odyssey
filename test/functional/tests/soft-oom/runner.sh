@@ -33,34 +33,6 @@ assert_soft_oom() {
     return 0
 }
 
-start_waiting_connection() {
-    local i
-
-    client_log=$(mktemp)
-    trap 'kill "$client_pid" 2>/dev/null || true; rm -f -- "$client_log"' EXIT
-
-    LC_ALL=C PGCONNECT_TIMEOUT=5 timeout 20s \
-        psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose \
-        -h localhost -p 6432 -U postgres -d postgres \
-        >"$client_log" 2>&1 <<'SQL' &
-SELECT 1;
-\echo client_ready
-\watch 0.25
-SQL
-    client_pid=$!
-
-    for ((i = 0; i < 50; i++)); do
-        if grep -qx 'client_ready' "$client_log"; then
-            return 0
-        fi
-        sleep 0.1
-    done
-
-    echo 'existing connection did not become ready' >&2
-    cat "$client_log" >&2
-    return 1
-}
-
 assert_connection_dropped() {
     local rc=0
 
@@ -74,10 +46,43 @@ assert_connection_dropped() {
     fi
 }
 
+start_long_query() {
+    local i
+
+    LC_ALL=C PGCONNECT_TIMEOUT=5 timeout 20s \
+        psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose \
+        -h 127.0.0.1 -p 6432 -U postgres -d postgres \
+        -c 'SELECT pg_sleep(30) /* soft_oom_wakeup_probe */' \
+        >"$client_log" 2>&1 &
+    client_pid=$!
+
+    for ((i = 0; i < 50; i++)); do
+        if [[ $(PGCONNECT_TIMEOUT=5 psql -X -At -v ON_ERROR_STOP=1 \
+            -h 127.0.0.1 -p 5432 -U postgres -d postgres -c "
+                SELECT 1 FROM pg_stat_activity
+                WHERE state = 'active'
+                  AND wait_event = 'PgSleep'
+                  AND query LIKE 'SELECT pg_sleep(30) /* soft_oom_wakeup_probe */%'
+                LIMIT 1
+            ") == 1 ]]; then
+            return 0
+        fi
+        sleep 0.1
+    done
+
+    echo 'pg_sleep did not start' >&2
+    cat "$client_log" >&2
+    return 1
+}
+
+client_log=$(mktemp)
+client_pid=
+trap 'if [[ -n "$client_pid" ]]; then kill "$client_pid" 2>/dev/null || true; fi; rm -f -- "$client_log"' EXIT
+
 ody-start /tests/soft-oom/conf.conf
 query_odyssey
-start_waiting_connection
 
+start_long_query
 load_soft_oom_force
 assert_soft_oom
 assert_connection_dropped

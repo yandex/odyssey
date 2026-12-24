@@ -12,6 +12,7 @@
 #include <openssl/rand.h>
 
 #include <machinarium/machinarium.h>
+#include <machinarium/eventfd.h>
 
 #include <bpf.h>
 #include <status.h>
@@ -3798,6 +3799,24 @@ void od_frontend(void *arg)
 		od_frontend_close(client);
 		od_routing_slot_release(global);
 		return;
+	}
+
+	/* event used to wake client coroutine on kill request */
+	if (od_config_soft_oom_is_enabled(&instance->config.soft_oom) &&
+	    instance->config.soft_oom.drop.client_percent > 0 &&
+	    instance->config.soft_oom.drop.client_max_count > 0) {
+		mm_eventfd_t *client_kill_event =
+			od_malloc(sizeof(*client_kill_event));
+		if (client_kill_event != NULL) {
+			if (mm_eventfd_init(client_kill_event) == -1) {
+				od_free(client_kill_event);
+			} else if (mm_eventfd_attach(client_kill_event) == -1) {
+				mm_eventfd_destroy(client_kill_event);
+				od_free(client_kill_event);
+			} else {
+				client->kill_event = client_kill_event;
+			}
+		}
 	}
 
 	/* route client */

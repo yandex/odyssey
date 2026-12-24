@@ -6,6 +6,8 @@
 
 #include <odyssey.h>
 
+#include <machinarium/machinarium.h>
+
 #include <kiwi/kiwi.h>
 
 #include <status.h>
@@ -523,6 +525,11 @@ od_stream_server_impl(od_server_t *server, int is_service, int ignore_errors,
 		od_io_set_peer(&server->io, &client->io);
 	}
 
+	int kill_event_peered = peering && client->kill_event;
+	if (kill_event_peered) {
+		mm_eventfd_peer_to(client->kill_event, server->io.io);
+	}
+
 	/* TODO: support more correct timeout */
 	while (!stream_must_stop(&stream)) {
 		status = process_readahead(&stream, server, is_service,
@@ -553,9 +560,20 @@ od_stream_server_impl(od_server_t *server, int is_service, int ignore_errors,
 			continue;
 		}
 
+		if (peering && atomic_load(&client->killed)) {
+			status = OD_ECLIENT_KILLED;
+			break;
+		}
+
 		od_wait_event_start(wait_event);
 		rc = od_io_read_some(&server->io, timeout_ms);
 		od_wait_event_end(wait_event);
+
+		if (peering && atomic_load(&client->killed)) {
+			status = OD_ECLIENT_KILLED;
+			break;
+		}
+
 		if (rc == -1) {
 			int errno_ = machine_errno();
 			if (errno_ == EAGAIN) {
@@ -573,7 +591,12 @@ od_stream_server_impl(od_server_t *server, int is_service, int ignore_errors,
 		od_io_remove_peer(&server->io, &client->io);
 	}
 
-	if (status == OD_ECLIENT_READ || status == OD_ECLIENT_WRITE) {
+	if (kill_event_peered) {
+		mm_eventfd_remove_peer_to(client->kill_event, server->io.io);
+	}
+
+	if (status == OD_ECLIENT_READ || status == OD_ECLIENT_WRITE ||
+	    status == OD_ECLIENT_KILLED) {
 		/*
 		 * TODO: wait for message end here instead of just
 		 * close server connection on reset
