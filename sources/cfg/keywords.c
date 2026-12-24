@@ -159,6 +159,7 @@ static const od_cfg_keyword_t keywords[] = {
 	{ "ldap_storage_username", LDAP_STORAGE_USERNAME },
 	{ "ldap_storage_password", LDAP_STORAGE_PASSWORD },
 	{ "auth_common_name", AUTH_COMMON_NAME },
+	{ "auth_spiffe_id", AUTH_SPIFFE_ID },
 	{ "authentication", AUTHENTICATION },
 	{ "auth_module", AUTH_MODULE },
 	{ "enable_mdb_iamproxy_auth", ENABLE_MDB_IAMPROXY_AUTH },

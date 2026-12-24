@@ -130,6 +130,7 @@ void mm_io_remove_peer(mm_io_t *io, mm_io_t *peer);
 int mm_io_wait(mm_io_t *io, uint32_t timeout_ms);
 
 int mm_io_verify(mm_io_t *, char *common_name);
+int mm_io_get_uri_san(mm_io_t *, char **uri);
 int mm_io_format_socket_addr(mm_io_t *io, char *buf, size_t buflen);
 
 int mm_io_attach(mm_io_t *);

@@ -7,7 +7,9 @@
 
 #include <odyssey.h>
 
+#include <common/string.h>
 #include <machinarium/machinarium.h>
+#include <machinarium/memory.h>
 
 #include <status.h>
 #include <auth_query.h>
@@ -26,6 +28,8 @@
 #include <external_auth.h>
 #include <mdb_iamproxy.h>
 #include <wait_event.h>
+
+#define OD_SPIFFE_ID_LOG_MAX 256
 
 static inline int od_auth_frontend_external_authentication(od_client_t *client)
 {
@@ -894,6 +898,67 @@ static inline int od_auth_frontend_scram_sha_256(od_client_t *client)
 	return rc;
 }
 
+static char *od_auth_spiffe_id_prepare(const char *uri)
+{
+	size_t len = strlen(uri);
+
+	if (len <= OD_SPIFFE_ID_LOG_MAX) {
+		return pg_clean_ascii(uri, 0);
+	}
+
+	char truncated[OD_SPIFFE_ID_LOG_MAX + 1];
+	const char *tail = uri + len - OD_SPIFFE_ID_LOG_MAX;
+
+	memcpy(truncated, "...", 3);
+	memcpy(truncated + 3, tail + 3, OD_SPIFFE_ID_LOG_MAX - 3);
+	truncated[OD_SPIFFE_ID_LOG_MAX] = 0;
+	return pg_clean_ascii(truncated, 0);
+}
+
+static inline int od_auth_frontend_cert_spiffe(od_client_t *client)
+{
+	od_instance_t *instance = client->global->instance;
+	od_route_t *route = client->route;
+
+	char *uri = NULL;
+	int rc = mm_io_get_uri_san(client->io.io, &uri);
+	if (rc == -1) {
+		od_error(&instance->logger, client, NULL, "%s",
+			 od_io_error(&client->io));
+		goto error;
+	}
+
+	od_list_t *i;
+	od_list_foreach (&route->rule->auth_spiffe_ids, i) {
+		od_rule_auth_spiffe_id_t *auth;
+		auth = od_container_of(i, od_rule_auth_spiffe_id_t, link);
+		if (strcmp(auth->spiffe_id, uri) == 0) {
+			od_log(&instance->logger, client, NULL,
+			       "TLS certificate SPIFFE ID \"%s\" matched",
+			       auth->spiffe_id);
+			mm_free(uri);
+			return 0;
+		}
+	}
+
+	char *presented = od_auth_spiffe_id_prepare(uri);
+	mm_free(uri);
+	if (presented != NULL) {
+		od_error(&instance->logger, client, NULL,
+			 "TLS certificate SPIFFE ID mismatch: \"%s\"",
+			 presented);
+		od_free(presented);
+	} else {
+		od_error(&instance->logger, client, NULL,
+			 "TLS certificate SPIFFE ID mismatch");
+	}
+error:
+	od_frontend_fatal(client, KIWI_INVALID_PASSWORD,
+			  "certificate authentication failed for user \"%s\"",
+			  client->startup.user.value);
+	return -1;
+}
+
 static inline int od_auth_frontend_cert(od_client_t *client)
 {
 	od_instance_t *instance = client->global->instance;
@@ -906,9 +971,13 @@ static inline int od_auth_frontend_cert(od_client_t *client)
 		return -1;
 	}
 
-	/* compare client certificate common name */
 	od_route_t *route = client->route;
 	int rc;
+	if (route->rule->auth_spiffe_ids_count > 0) {
+		return od_auth_frontend_cert_spiffe(client);
+	}
+
+	/* compare client certificate common name */
 	if (route->rule->auth_common_name_default) {
 		rc = mm_io_verify(client->io.io, route->rule->user_name);
 		if (!rc) {

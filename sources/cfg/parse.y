@@ -307,6 +307,7 @@
 %token LDAP_STORAGE_USERNAME "ldap_storage_username"
 %token LDAP_STORAGE_PASSWORD "ldap_storage_password"
 %token AUTH_COMMON_NAME "auth_common_name"
+%token AUTH_SPIFFE_ID "auth_spiffe_id"
 %token AUTHENTICATION "authentication"
 %token AUTH_MODULE "auth_module"
 %token ENABLE_MDB_IAMPROXY_AUTH "enable_mdb_iamproxy_auth"
@@ -1545,6 +1546,23 @@ route_item:
 								  "failed to allocate auth common name");
 				YYERROR;
 			}
+		}
+		| AUTH_SPIFFE_ID string_value
+		{
+			od_cfg_route_t *ur = ctx->current_user;
+			od_cfg_rule_auth_spiffe_id_t *sid = od_cfg_user_route_add_auth_spiffe_id(ur,
+															  $2,
+															  @1,
+															  @2);
+			if (sid == NULL) {
+				od_cfg_diag_error(ctx->diags, @1,
+								  "failed to allocate auth spiffe id");
+				od_free($2);
+				$2 = NULL;
+				YYERROR;
+			}
+
+			$2 = NULL;
 		}
 	| AUTHENTICATION string_value
 		{

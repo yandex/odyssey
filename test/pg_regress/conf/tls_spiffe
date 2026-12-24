@@ -1,0 +1,112 @@
+# TLS client-certificate (SPIFFE X.509-SVID) authentication.
+#
+# Standalone config: _base pins a tls "disable" listener on port 6432,
+# which an include cannot replace, so this file repeats the needed _base
+# settings with a TLS listener instead.
+
+daemonize yes
+
+log_format "%p %t %l [%i %s] (%c) %m\n"
+
+log_to_stdout no
+
+log_syslog no
+log_syslog_ident "odyssey"
+log_syslog_facility "daemon"
+
+log_debug no
+log_session no
+log_query no
+log_stats no
+log_file "/tmp/odyssey.log"
+stats_interval 60
+
+workers 1
+resolvers 1
+
+# Leave enough stack for the full parser under ASAN at -O0.
+coroutine_stack_size 256
+
+readahead 4096
+
+cache_coroutine 0
+
+nodelay yes
+
+keepalive 15
+keepalive_keep_interval 75
+keepalive_probes 9
+
+keepalive_usr_timeout 0
+
+virtual_processing yes
+
+listen {
+        host "*"
+        port 6432
+        backlog 128
+        compression yes
+        tls "require"
+        tls_cert_file "/home/postgres/regress/tests/tls_spiffe/certs/server.crt"
+        tls_key_file "/home/postgres/regress/tests/tls_spiffe/certs/server.key"
+        tls_ca_file "/home/postgres/regress/tests/tls_spiffe/certs/root.crt"
+}
+
+storage "local" {
+        type "local"
+}
+
+database "console" {
+        user default {
+                authentication "none"
+                role "admin"
+                pool "session"
+                storage "local"
+                client_show_id no
+        }
+}
+
+storage "postgres_server" {
+	type "remote"
+	host "localhost:5432"
+	endpoints_status_poll_interval 5000
+}
+
+pool "session"
+
+database "postgres" {
+	# the pg_regress driver session connects without a client certificate
+	user "postgres" {
+		authentication "none"
+		storage "postgres_server"
+		storage_user "postgres"
+		pool_size 32
+		client_show_id no
+	}
+
+	user "spiffe_user" {
+		authentication "cert"
+		auth_spiffe_id "spiffe://regress-test/ns/test/sa/good"
+		storage "postgres_server"
+		pool_size 32
+		client_show_id no
+	}
+
+	user "legacy_user" {
+		authentication "cert"
+		auth_common_name "legacy-cn"
+		storage "postgres_server"
+		pool_size 32
+		client_show_id no
+	}
+}
+
+database default {
+	user default {
+		authentication "block"
+		storage "postgres_server"
+		pool "session"
+	}
+}
+
+bindwith_reuseport yes

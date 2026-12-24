@@ -177,6 +177,95 @@ static inline od_rule_auth_t *od_rules_auth_find(od_rule_t *rule, char *name)
 	return NULL;
 }
 
+od_rule_auth_spiffe_id_t *od_rules_auth_spiffe_id_add(od_rule_t *rule)
+{
+	od_rule_auth_spiffe_id_t *auth = (od_rule_auth_spiffe_id_t *)od_malloc(
+		sizeof(od_rule_auth_spiffe_id_t));
+	if (auth == NULL) {
+		return NULL;
+	}
+	memset(auth, 0, sizeof(*auth));
+	od_list_init(&auth->link);
+	od_list_append(&rule->auth_spiffe_ids, &auth->link);
+	rule->auth_spiffe_ids_count++;
+	return auth;
+}
+
+void od_rules_auth_spiffe_id_free(od_rule_auth_spiffe_id_t *auth)
+{
+	if (auth->spiffe_id) {
+		od_free(auth->spiffe_id);
+	}
+	od_free(auth);
+}
+
+static inline od_rule_auth_spiffe_id_t *
+od_rules_auth_spiffe_id_find(od_rule_t *rule, char *spiffe_id)
+{
+	od_list_t *i;
+	od_list_foreach (&rule->auth_spiffe_ids, i) {
+		od_rule_auth_spiffe_id_t *auth;
+		auth = od_container_of(i, od_rule_auth_spiffe_id_t, link);
+		if (strcmp(auth->spiffe_id, spiffe_id) == 0) {
+			return auth;
+		}
+	}
+	return NULL;
+}
+
+int od_rules_spiffe_id_valid(const char *spiffe_id)
+{
+	static const char scheme[] = "spiffe://";
+	const char *p;
+
+	if (spiffe_id == NULL) {
+		return 0;
+	}
+	if (strncmp(spiffe_id, scheme, sizeof(scheme) - 1) != 0) {
+		return 0;
+	}
+	p = spiffe_id + sizeof(scheme) - 1;
+
+	if (*p == '\0' || *p == '/') {
+		return 0;
+	}
+	while (*p != '\0' && *p != '/') {
+		char c = *p;
+		if ((c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' &&
+		    c != '-' && c != '_') {
+			return 0;
+		}
+		p++;
+	}
+
+	while (*p != '\0') {
+		const char *segment;
+		size_t segment_len = 0;
+		p++;
+		segment = p;
+		while (*p != '\0' && *p != '/') {
+			char c = *p;
+			if ((c < 'a' || c > 'z') && (c < 'A' || c > 'Z') &&
+			    (c < '0' || c > '9') && c != '.' && c != '-' &&
+			    c != '_') {
+				return 0;
+			}
+			p++;
+			segment_len++;
+		}
+		if (segment_len == 0) {
+			return 0;
+		}
+		if ((segment_len == 1 && segment[0] == '.') ||
+		    (segment_len == 2 && segment[0] == '.' &&
+		     segment[1] == '.')) {
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
 od_group_t *od_rules_group_allocate(od_global_t *global)
 {
 	/* Allocate and force defaults */
@@ -560,6 +649,7 @@ static od_rule_t *od_rules_add(od_rules_t *rules)
 
 	rule->auth_common_name_default = 0;
 	rule->auth_common_names_count = 0;
+	rule->auth_spiffe_ids_count = 0;
 	rule->server_lifetime_us = 3600 * 1000000L;
 	rule->server_drop_on_cached_plan_error = 1;
 	rule->server_drop_on_oom = 1;
@@ -581,6 +671,7 @@ static od_rule_t *od_rules_add(od_rules_t *rules)
 	rule->enable_password_passthrough = 0;
 
 	od_list_init(&rule->auth_common_names);
+	od_list_init(&rule->auth_spiffe_ids);
 	od_list_init(&rule->link);
 	od_list_append(&rules->rules, &rule->link);
 
@@ -700,6 +791,11 @@ static void od_rules_rule_free_now(od_rule_t *rule)
 		od_rule_auth_t *auth;
 		auth = od_container_of(i, od_rule_auth_t, link);
 		od_rules_auth_free(auth);
+	}
+	od_list_foreach_safe (&rule->auth_spiffe_ids, i, n) {
+		od_rule_auth_spiffe_id_t *auth;
+		auth = od_container_of(i, od_rule_auth_spiffe_id_t, link);
+		od_rules_auth_spiffe_id_free(auth);
 	}
 #ifdef PAM_FOUND
 	od_pam_auth_data_free(rule->auth_pam_data);
@@ -1475,6 +1571,20 @@ int od_rules_rule_compare(od_rule_t *a, od_rule_t *b)
 		od_rule_auth_t *auth;
 		auth = od_container_of(i, od_rule_auth_t, link);
 		if (!od_rules_auth_find(b, auth->common_name)) {
+			return 0;
+		}
+	}
+
+	/* auth spiffe ids count */
+	if (a->auth_spiffe_ids_count != b->auth_spiffe_ids_count) {
+		return 0;
+	}
+
+	/* compare auth spiffe ids */
+	od_list_foreach (&a->auth_spiffe_ids, i) {
+		od_rule_auth_spiffe_id_t *auth;
+		auth = od_container_of(i, od_rule_auth_spiffe_id_t, link);
+		if (!od_rules_auth_spiffe_id_find(b, auth->spiffe_id)) {
 			return 0;
 		}
 	}
@@ -2708,6 +2818,13 @@ void od_rules_print(od_rules_t *rules, od_logger_t *logger)
 			auth = od_container_of(j, od_rule_auth_t, link);
 			od_log(logger, NULL, NULL, "  auth_common_name %s",
 			       auth->common_name);
+		}
+		od_list_foreach (&rule->auth_spiffe_ids, j) {
+			od_rule_auth_spiffe_id_t *auth;
+			auth = od_container_of(j, od_rule_auth_spiffe_id_t,
+					       link);
+			od_log(logger, NULL, NULL, "  auth_spiffe_id %s",
+			       auth->spiffe_id);
 		}
 		if (rule->auth_query) {
 			od_log(logger, NULL, NULL,

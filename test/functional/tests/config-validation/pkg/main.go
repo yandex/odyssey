@@ -68,6 +68,7 @@ func runTests() {
 		"pool_reserve_prepared_statement",
 		"pool_routing",
 		"authentication",
+		"auth_spiffe_id",
 		"auth_query",
 		"auth_query_cache",
 		"rules_empty",
