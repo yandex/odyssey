@@ -67,7 +67,8 @@ void od_multi_pool_signal_locked(od_multi_pool_t *mpool,
 				 od_server_t *server);
 
 int od_multi_pool_wait(od_multi_pool_element_t *el, od_client_t *client,
-		       uint64_t version, uint32_t timeout_ms);
+		       uint64_t version, mm_wait_list_t *companion,
+		       uint64_t companion_expected, uint32_t timeout_ms);
 
 od_multi_pool_t *od_multi_pool_create(od_server_pool_free_fn_t pool_free_fn);
 void od_multi_pool_destroy(od_multi_pool_t *mpool);

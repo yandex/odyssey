@@ -333,14 +333,22 @@ void od_multi_pool_signal_locked(od_multi_pool_t *mpool,
 }
 
 int od_multi_pool_wait(od_multi_pool_element_t *el, od_client_t *client,
-		       uint64_t version, uint32_t timeout_ms)
+		       uint64_t version, mm_wait_list_t *companion,
+		       uint64_t companion_expected, uint32_t timeout_ms)
 {
-	server_awaiter_t awaiter;
-	awaiter.client = client;
+	int rc;
 
 	od_wait_event_start(OD_WAIT_QUEUE);
-	int rc = mm_wait_list_compare_wait(&el->wait_bus, &awaiter, version,
-					   timeout_ms);
+	if (companion == NULL) {
+		server_awaiter_t awaiter;
+		awaiter.client = client;
+
+		rc = mm_wait_list_compare_wait(&el->wait_bus, &awaiter, version,
+					       timeout_ms);
+	} else {
+		rc = mm_wait_list_select2(&el->wait_bus, version, companion,
+					  companion_expected, timeout_ms);
+	}
 	od_wait_event_end(OD_WAIT_QUEUE);
 
 	return rc;

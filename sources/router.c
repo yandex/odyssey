@@ -32,7 +32,6 @@ void od_router_init(od_router_t *router, od_global_t *global)
 	od_list_init(&router->servers);
 	od_route_pool_init(&router->route_pool);
 	atomic_init(&router->clients, 0);
-	atomic_init(&router->servers_routing, 0);
 
 	router->global = global;
 
@@ -853,13 +852,13 @@ bool od_should_not_spun_connection_yet(int connections_in_pool, int pool_size,
 	return currently_routing >= max_routing;
 }
 
-#define MAX_BUZYLOOP_RETRY 10
-
 static inline od_router_status_t
 od_router_try_create_new_server(od_router_t *router, od_client_t *client,
 				od_storage_endpoint_t *endpoint,
 				od_server_t **out_server)
 {
+	(void)router;
+
 	od_server_t *server = NULL;
 	od_route_t *route = client->route;
 	od_rule_pool_t *rule_pool = route->rule->pool;
@@ -888,33 +887,14 @@ od_router_try_create_new_server(od_router_t *router, od_client_t *client,
 	}
 
 	uint32_t max_routing = (uint32_t)endpoint->storage->server_max_routing;
+	int in_pool = od_route_server_pool_total(route, pool_element);
+	int routing = (int)od_storage_servers_routing(endpoint);
 
-	int busyloop_sleep = 0;
-	int busyloop_retry = 0;
-	while (od_should_not_spun_connection_yet(
-		od_route_server_pool_total(route, pool_element), pool_size,
-		(int)atomic_load(&router->servers_routing), (int)max_routing)) {
-		/* concurrent server connection in progress. */
+	if (od_should_not_spun_connection_yet(in_pool, pool_size, routing,
+					      (int)max_routing)) {
+		/* wait for some released OR free server routing slot */
 		od_route_unlock(route);
-		machine_sleep(busyloop_sleep);
-		busyloop_retry++;
-		/* TODO: support this opt in configure file */
-		if (busyloop_retry > MAX_BUZYLOOP_RETRY) {
-			busyloop_sleep = 1;
-		}
-		od_route_lock(route);
-
-		/* if the idle server was created while busyloop - lets use it */
-		int rc = od_route_server_pool_next_idle_locked(route, endpoint,
-							       &server);
-		if (rc != OD_ROUTER_OK) {
-			od_route_unlock(route);
-			return rc;
-		}
-		if (server != NULL) {
-			*out_server = server;
-			return OD_ROUTER_OK;
-		}
+		return OD_ROUTER_NEED_WAIT_SERVER_ROUTING_SLOT;
 	}
 
 	/* create new server object */
@@ -1098,8 +1078,14 @@ od_router_status_t od_router_attach(od_router_t *router, od_client_t *client,
 	od_router_status_t status = OD_ROUTER_ERROR_TIMEDOUT;
 
 	while (now_ms < end_time_ms) {
+		int wait_server_routing_slot = 0;
 		rc = od_router_try_attach(router, client, wait_for_idle,
 					  endpoint);
+		if (rc == OD_ROUTER_NEED_WAIT_SERVER_ROUTING_SLOT) {
+			wait_server_routing_slot = 1;
+			rc = OD_ROUTER_NEED_WAIT;
+		}
+
 		if (rc != OD_ROUTER_NEED_WAIT) {
 			/* ok or some other error */
 			status = rc;
@@ -1128,8 +1114,14 @@ od_router_status_t od_router_attach(od_router_t *router, od_client_t *client,
 				       notice_deadline - machine_time_ms());
 		}
 
-		od_route_wait(route, client, &endpoint->address,
-			      od_min(end_time_ms - now_ms, until_notice));
+		uint64_t slot_expected = 0;
+		if (wait_server_routing_slot) {
+			slot_expected = od_storage_servers_routing(endpoint);
+		}
+
+		od_route_wait(route, client, endpoint,
+			      od_min(end_time_ms - now_ms, until_notice),
+			      wait_server_routing_slot);
 		if (client->server != NULL) {
 			/* someone attached freed server directly to us */
 			od_route_lock(route);
@@ -1146,6 +1138,12 @@ od_router_status_t od_router_attach(od_router_t *router, od_client_t *client,
 		/* client disconnected while awaiting for attaching */
 		if (!internal && !od_io_connected(&client->io)) {
 			return OD_ROUTER_CLIENT_DISCONNECTED;
+		}
+
+		if (wait_server_routing_slot &&
+		    od_storage_servers_routing(endpoint) < slot_expected) {
+			mm_wait_list_notify(
+				&endpoint->servers_routing.wait_bus);
 		}
 
 		now_ms = machine_time_ms();

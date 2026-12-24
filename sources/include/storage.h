@@ -7,6 +7,7 @@
  */
 
 #include <machinarium/spinlock.h>
+#include <machinarium/wait_list.h>
 
 #include <kiwi/kiwi.h>
 
@@ -62,10 +63,17 @@ void od_storage_endpoint_status_set(od_storage_endpoint_status_t *status,
 				    const od_storage_endpoint_status_t *value);
 void od_storage_endpoint_status_set_dead(od_storage_endpoint_status_t *status);
 
+typedef struct {
+	atomic_uint_fast64_t count;
+	mm_wait_list_t wait_bus;
+} od_storage_server_routing_slots_t;
+
 struct od_storage_endpoint {
 	od_address_t address;
 
 	od_storage_endpoint_status_t status;
+
+	od_storage_server_routing_slots_t servers_routing;
 
 	struct od_rule_storage *storage;
 };
@@ -118,7 +126,33 @@ od_storage_endpoint_t *
 od_storage_find_endpoint_by_host(od_rule_storage_t *storage,
 				 const od_address_t *address);
 
+void od_storage_server_routing_slot_init(od_storage_endpoint_t *endp);
+
 /* watchdog */
 void od_storage_watchdog_watch(void *arg);
 
 int od_storage_watchdog_set_offline(od_storage_watchdog_t *watchdog);
+
+static inline uint64_t od_storage_servers_routing(od_storage_endpoint_t *endp)
+{
+	return atomic_load(&endp->servers_routing.count);
+}
+
+static inline void
+od_storage_server_routing_slot_acquire(od_storage_endpoint_t *endp)
+{
+	atomic_fetch_add(&endp->servers_routing.count, 1);
+}
+
+static inline void
+od_storage_server_routing_slot_release(od_storage_endpoint_t *endp)
+{
+	atomic_fetch_sub(&endp->servers_routing.count, 1);
+	/*
+	 * Hand the released slot to a single waiter. A woken waiter
+	 * that cannot use the slot (its route pool is full, the rampup
+	 * gate is still closed for it) passes the wake-up to the next
+	 * waiter on its retry, see od_router_attach().
+	 */
+	mm_wait_list_notify(&endp->servers_routing.wait_bus);
+}
