@@ -653,6 +653,43 @@ static inline od_retcode_t od_console_show_quantiles(
 	return rc;
 }
 
+static inline od_retcode_t
+od_console_add_quantile_columns(machine_msg_t *msg, const double *quantiles,
+				int quantiles_count)
+{
+	char caption[KIWI_MAX_VAR_SIZE];
+	for (int i = 0; i < quantiles_count; i++) {
+		int caption_len = od_snprintf(caption, sizeof(caption),
+					      "query_%.6g", quantiles[i]);
+		int rc = kiwi_be_write_row_description_add(msg, 0, caption,
+							   caption_len, 0, 0,
+							   PG_INT8OID,
+							   PG_INT8_LEN, 0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+		caption_len = od_snprintf(caption, sizeof(caption),
+					  "transaction_%.6g", quantiles[i]);
+		rc = kiwi_be_write_row_description_add(msg, 0, caption,
+						       caption_len, 0, 0,
+						       PG_INT8OID, PG_INT8_LEN,
+						       0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+		caption_len = od_snprintf(caption, sizeof(caption),
+					  "client_lifetime_%.6g", quantiles[i]);
+		rc = kiwi_be_write_row_description_add(msg, 0, caption,
+						       caption_len, 0, 0,
+						       PG_INT8OID, PG_INT8_LEN,
+						       0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+	}
+	return OK_RESPONSE;
+}
+
 static inline int od_console_show_pools_add_cb(od_route_t *route, void **argv)
 {
 	int offset;
@@ -1094,35 +1131,10 @@ static inline int od_console_show_pools(od_client_t *client,
 			return NOT_OK_RESPONSE;
 		}
 
-		for (int i = 0; i < quantiles_count; i++) {
-			char caption[KIWI_MAX_VAR_SIZE];
-			int caption_len;
-			caption_len = od_snprintf(caption, sizeof(caption),
-						  "query_%.6g", quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT4OID,
-				PG_INT4_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
-			caption_len =
-				od_snprintf(caption, sizeof(caption),
-					    "transaction_%.6g", quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT4OID,
-				PG_INT4_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
-			caption_len = od_snprintf(caption, sizeof(caption),
-						  "client_lifetime_%.6g",
-						  quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT8OID,
-				PG_INT8_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
+		rc = od_console_add_quantile_columns(msg, quantiles,
+						     quantiles_count);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
 		}
 
 		char *connections[] = {
