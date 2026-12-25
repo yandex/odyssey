@@ -21,7 +21,7 @@
 #include <query.h>
 #include <tuple_table_slot.h>
 
-#define OD_VIRTUAL_QUERY_IOV_PREFIX 3
+#define OD_VIRTUAL_QUERY_IOV_PREFIX 5
 #define OD_VIRTUAL_QUERY_IOV_MAX 5
 #define OD_VIRTUAL_QUERY_BUFFER_SIZE 128
 
@@ -45,7 +45,7 @@ typedef struct {
 	machine_msg_t *error;
 	machine_msg_t *empty;
 
-	/* Reserve space before the body for the header, BEGIN and separator. */
+	/* Reserve space for the optional RWR query and rewritten simple query. */
 	struct iovec query_iov[OD_VIRTUAL_QUERY_IOV_PREFIX +
 			       OD_VIRTUAL_QUERY_IOV_MAX];
 	size_t query_iov_count;

@@ -35,6 +35,7 @@ struct od_server {
 	od_io_t io;
 	int is_transaction;
 	int is_error_tx;
+	bool rwr_wait_pending;
 	/* Copy stmt state */
 	int copy_mode;
 	/**/

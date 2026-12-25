@@ -26,6 +26,7 @@
 #include <route.h>
 #include <rules.h>
 #include <auth.h>
+#include <storage.h>
 #include <util.h>
 #include <query.h>
 #include <stream.h>
@@ -1246,10 +1247,14 @@ int od_backend_update_parameter(od_server_t *server, char *data, uint32_t size,
 }
 
 int od_backend_ready_wait(od_server_t *server, uint32_t time_ms,
-			  od_wait_event_t wait_event)
+			  od_wait_event_t wait_event,
+			  od_stream_data_row_handler_t data_row_handler,
+			  void *data_row_arg)
 {
-	od_frontend_status_t st = od_service_stream_server_until_rfq(
-		server, 0 /* ignore_errors */, time_ms, wait_event);
+	od_frontend_status_t st =
+		od_service_stream_server_until_rfq_with_callback(
+			server, 0 /* ignore_errors */, time_ms, wait_event,
+			data_row_handler, data_row_arg);
 	if (st != OD_OK) {
 		return -1;
 	}
@@ -1287,8 +1292,10 @@ od_retcode_t od_backend_query_send(od_server_t *server, const char *query,
 	return OK_RESPONSE;
 }
 
-od_retcode_t od_backend_query(od_server_t *server, char *query, char *param,
-			      int len, uint32_t timeout)
+od_retcode_t od_backend_query(od_server_t *server, const char *query,
+			      char *param, int len, uint32_t timeout,
+			      od_stream_data_row_handler_t data_row_handler,
+			      void *data_row_arg)
 {
 	od_wait_event_start(OD_WAIT_RESET_SERVER_WRITE);
 	od_retcode_t rc =
@@ -1298,8 +1305,8 @@ od_retcode_t od_backend_query(od_server_t *server, char *query, char *param,
 		return NOT_OK_RESPONSE;
 	}
 
-	return od_backend_ready_wait(server, timeout,
-				     OD_WAIT_RESET_SERVER_READ);
+	return od_backend_ready_wait(server, timeout, OD_WAIT_RESET_SERVER_READ,
+				     data_row_handler, data_row_arg);
 }
 
 int od_backend_not_connected(od_server_t *server)
