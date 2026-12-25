@@ -2077,6 +2077,10 @@ static inline int od_rules_validate_endpoints(od_logger_t *logger,
 		}
 	}
 
+	for (size_t i = 0; i < storage->endpoints_count; ++i) {
+		od_storage_server_routing_slot_init(&storage->endpoints[i]);
+	}
+
 	return 0;
 }
 
@@ -2096,10 +2100,6 @@ int od_rules_validate(od_rules_t *rules, od_config_t *config,
 		storage = od_container_of(i, od_rule_storage_t, link);
 		if (storage->server_max_routing == 0) {
 			storage->server_max_routing = config->workers;
-		}
-		for (size_t k = 0; k < storage->endpoints_count; ++k) {
-			od_storage_server_routing_slot_init(
-				&storage->endpoints[k]);
 		}
 		if (storage->type == NULL) {
 			od_error(logger, NULL, NULL,
