@@ -161,6 +161,7 @@ typedef enum {
 	OD_ROUTER_CLIENT_DISCONNECTED,
 	OD_ROUTER_INSUFFICIENT_ACCESS,
 	OD_ROUTER_NEED_WAIT,
+	OD_ROUTER_NEED_WAIT_SERVER_ROUTING_SLOT,
 } od_router_status_t;
 
 static inline char *od_router_status_to_str(od_router_status_t status)
@@ -184,8 +185,10 @@ static inline char *od_router_status_to_str(od_router_status_t status)
 		return "OD_ROUTER_ERROR_REPLICATION";
 	case OD_ROUTER_NEED_WAIT:
 		return "OD_ROUTER_NEED_WAIT";
+	case OD_ROUTER_NEED_WAIT_SERVER_ROUTING_SLOT:
+		return "OD_ROUTER_NEED_WAIT_SERVER_ROUTING_SLOT";
 	default:
-		return "unkonown";
+		return "unknown";
 	}
 }
 

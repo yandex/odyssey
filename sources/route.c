@@ -170,11 +170,12 @@ int od_route_server_pool_can_add_locked(od_route_t *route,
 }
 
 int od_route_wait(od_route_t *route, od_client_t *client,
-		  const od_address_t *address, uint32_t timeout_ms)
+		  od_storage_endpoint_t *endpoint, uint32_t timeout_ms,
+		  bool wait_for_server_slot)
 {
 	od_route_lock(route);
-	od_multi_pool_element_t *mpel =
-		od_route_get_server_pool_element_locked(route, address);
+	od_multi_pool_element_t *mpel = od_route_get_server_pool_element_locked(
+		route, &endpoint->address);
 	if (mpel == NULL) {
 		od_route_unlock(route);
 		mm_errno_set(ENOENT);
@@ -191,7 +192,16 @@ int od_route_wait(od_route_t *route, od_client_t *client,
 	uint64_t version = od_route_pools_version(route);
 	od_route_unlock(route);
 
-	return od_multi_pool_wait(mpel, client, version, timeout_ms);
+	mm_wait_list_t *companion = NULL;
+	uint64_t companion_expected = 0;
+
+	if (wait_for_server_slot) {
+		companion = &endpoint->servers_routing.wait_bus;
+		companion_expected = od_storage_servers_routing(endpoint);
+	}
+
+	return od_multi_pool_wait(mpel, client, version, companion,
+				  companion_expected, timeout_ms);
 }
 
 void od_route_signal_locked(od_route_t *route, od_server_t *server)

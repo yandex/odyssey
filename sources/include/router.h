@@ -20,8 +20,6 @@ struct od_router {
 	od_route_pool_t route_pool;
 	/* clients */
 	atomic_uint_fast64_t clients;
-	/* servers */
-	atomic_uint_fast64_t servers_routing;
 	/* error logging */
 	od_error_logger_t *router_err_logger;
 

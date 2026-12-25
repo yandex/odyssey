@@ -656,14 +656,14 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 					"drop connection due to soft oom: server connect rejected");
 				return OD_ESERVER_SOFT_OOM;
 			}
-
-			atomic_fetch_add(&router->servers_routing, 1);
+			od_storage_server_routing_slot_acquire(
+				server->endpoint);
 
 			od_assert(client->source != NULL);
 			rc = od_backend_connect(server, route_params, client,
 						storage);
-
-			atomic_fetch_sub(&router->servers_routing, 1);
+			od_storage_server_routing_slot_release(
+				server->endpoint);
 			if (rc == NOT_OK_RESPONSE) {
 				/* In case of 'too many connections' error, retry attach attempt by
 				* waiting for a idle server connection for pool_timeout ms
