@@ -18,6 +18,7 @@
 #include <util.h>
 #include <worker.h>
 #include <wait_event.h>
+#include <rwr.h>
 
 /* max plan entries sent without a heap-allocated iovec array */
 #define OD_XPLAN_IOVEC_INLINE_MAX 32
@@ -1872,12 +1873,19 @@ od_write_query_to_server(od_client_t *client, od_server_t *server,
 	struct iovec *iov = portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
 	int iovcnt = (int)portal->query_iov_count;
 	int rewritten = od_portal_has_query(portal);
+	kiwi_header_t rwr_header;
+	char rwr_query[OD_RWR_WAIT_QUERY_SIZE];
+	struct iovec rwr_iov[] = {
+		{ .iov_base = &rwr_header },
+		{ .iov_base = rwr_query },
+	};
 	if (!rewritten) {
 		iov[0] = machine_msg_iovec(msg);
 		iovcnt = 1;
 	} else if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET)) {
 		timeout_ms = UINT32_MAX;
 	}
+	int rwr_wait = od_rwr_wait_query_init(client, timeout_ms, rwr_iov);
 
 	kiwi_header_t header;
 	if (rewritten || client->pending_begin != NULL) {
@@ -1912,12 +1920,25 @@ od_write_query_to_server(od_client_t *client, od_server_t *server,
 		iovcnt++;
 	}
 
+	if (rwr_wait) {
+		iov -= 2;
+		iov[0] = rwr_iov[0];
+		iov[1] = rwr_iov[1];
+		iovcnt += 2;
+	}
 	int rc = od_io_writev(&server->io, iov, iovcnt, timeout_ms, 0,
 			      OD_WAIT_QUERY_SERVER_WRITE);
 	if (rc != 0) {
 		return OD_ESERVER_WRITE;
 	}
-	od_server_sync_request(server, 1);
+	od_server_sync_request(server, rwr_wait ? 2 : 1);
+	if (rwr_wait) {
+		od_frontend_status_t status =
+			od_rwr_wait_query_complete(client);
+		if (status != OD_OK) {
+			return status;
+		}
+	}
 	return OD_OK;
 }
 
@@ -2163,7 +2184,6 @@ send_buf_and_run_plan(od_xplan_t *xp, od_relay_t *relay, struct iovec *iovecs,
 {
 	od_client_t *client = relay->client;
 	od_server_t *server = client->server;
-
 	od_xplan_entry_t *first = mm_vector_get(&xp->entries, 0);
 	if (first->type == OD_XPLAN_DEFERRED_BEGIN) {
 		/* A rejected BEGIN must not let the batch run outside a transaction. */
@@ -2301,7 +2321,9 @@ od_frontend_status_t od_xplan_run(od_xplan_t *xp, od_relay_t *relay,
 	size_t written = prepare_send_iovecs(xp, iovecs);
 
 	if (instance->config.log_debug || rule->log_debug) {
-		log_xbuf(instance, client, &relay->xbuf);
+		if (!mm_vector_empty(&relay->xbuf.msgs)) {
+			log_xbuf(instance, client, &relay->xbuf);
+		}
 		log_plan_debug(instance, xp, client);
 		log_srv_send_buf(instance, client, iovecs, written);
 	}
