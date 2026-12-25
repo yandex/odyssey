@@ -527,11 +527,24 @@ int od_backend_startup(od_server_t *server, kiwi_params_t *route_params,
 					name);
 			}
 
+			/* NB: we do not expect this to change during normal operation.
+			 * Maybe major version upgrade is one case, anyway log here
+			 * warning just in case.
+			 */
 			if (server->endpoint != NULL &&
 			    name_len == sizeof("server_version") &&
 			    memcmp(name, "server_version", name_len) == 0) {
-				od_storage_endpoint_set_server_version(
-					server->endpoint, atoi(value));
+				int new_version = atoi(value);
+				int old_version =
+					od_storage_endpoint_set_server_version(
+						server->endpoint, new_version);
+				if (old_version != 0 &&
+				    old_version != new_version) {
+					od_log(&instance->logger, client,
+					       server,
+					       "WARNING: server_version changed from %d to %d",
+					       old_version, new_version);
+				}
 			}
 
 			if (route_params) {
