@@ -527,6 +527,13 @@ int od_backend_startup(od_server_t *server, kiwi_params_t *route_params,
 					name);
 			}
 
+			if (server->endpoint != NULL &&
+			    name_len == sizeof("server_version") &&
+			    memcmp(name, "server_version", name_len) == 0) {
+				od_storage_endpoint_set_server_version(
+					server->endpoint, atoi(value));
+			}
+
 			if (route_params) {
 				/*
 				 * skip volatile params

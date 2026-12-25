@@ -89,6 +89,16 @@ static void test_storage_endpoint_limit(void)
 	od_free(endpoints);
 }
 
+static void test_storage_endpoint_server_version(void)
+{
+	od_storage_endpoint_t endpoint = { 0 };
+	od_storage_endpoint_status_init(&endpoint.status);
+	test(od_storage_endpoint_server_version(&endpoint) == 0);
+	od_storage_endpoint_set_server_version(&endpoint, 19);
+	test(od_storage_endpoint_server_version(&endpoint) == 19);
+	od_storage_endpoint_status_destroy(&endpoint.status);
+}
+
 void odyssey_test_address_parse(void)
 {
 	do_test("localhost", OK_RESPONSE, 1, address("localhost", "", 0));
@@ -187,6 +197,7 @@ void odyssey_test_address_parse(void)
 		address("b", "", 0));
 
 	test_storage_endpoint_limit();
+	test_storage_endpoint_server_version();
 }
 
 static inline int sign(int a)

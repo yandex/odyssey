@@ -50,6 +50,7 @@ typedef struct {
 	int alive;
 	bool is_read_write;
 	int64_t repl_lag_sec;
+	int server_version_major;
 } od_storage_endpoint_status_t;
 
 void od_storage_endpoint_status_init(od_storage_endpoint_status_t *status);
@@ -61,6 +62,10 @@ void od_storage_endpoint_status_get(od_storage_endpoint_status_t *status,
 void od_storage_endpoint_status_set(od_storage_endpoint_status_t *status,
 				    const od_storage_endpoint_status_t *value);
 void od_storage_endpoint_status_set_dead(od_storage_endpoint_status_t *status);
+
+void od_storage_endpoint_set_server_version(od_storage_endpoint_t *endpoint,
+					    int server_version_major);
+int od_storage_endpoint_server_version(od_storage_endpoint_t *endpoint);
 
 struct od_storage_endpoint {
 	od_address_t address;
