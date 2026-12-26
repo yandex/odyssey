@@ -12,6 +12,7 @@
 #include <storage.h>
 #include <tsa.h>
 #include <tls_config.h>
+#include <stream.h>
 
 int od_backend_connect(od_server_t *, kiwi_params_t *, od_client_t *,
 		       od_rule_storage_t *);
@@ -59,11 +60,16 @@ void od_backend_error(od_server_t *, char *, uint32_t);
 
 int od_backend_update_parameter(od_server_t *, char *, uint32_t, int);
 int od_backend_ready(od_server_t *, char *, uint32_t);
-int od_backend_ready_wait(od_server_t *, uint32_t, od_wait_event_t wait_event);
+int od_backend_ready_wait(od_server_t *, uint32_t, od_wait_event_t wait_event,
+			  od_stream_data_row_handler_t data_row_handler,
+			  void *data_row_arg);
 
 od_retcode_t od_backend_query_send(od_server_t *server, const char *query,
 				   char *param, int len, uint32_t timeout_ms);
-od_retcode_t od_backend_query(od_server_t *, char *, char *, int, uint32_t);
+od_retcode_t od_backend_query(od_server_t *server, const char *query,
+			      char *param, int len, uint32_t timeout,
+			      od_stream_data_row_handler_t data_row_handler,
+			      void *data_row_arg);
 
 int od_backend_not_connected(od_server_t *);
 

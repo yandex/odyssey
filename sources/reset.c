@@ -19,6 +19,7 @@
 #include <cancel.h>
 #include <stream.h>
 #include <wait_event.h>
+#include <rwr.h>
 
 #define RESET_COMMENT "/* odyssey reset */"
 
@@ -180,7 +181,7 @@ int od_reset(od_server_t *server)
 			char query_rlb[] = RESET_COMMENT "ROLLBACK";
 			rc = od_backend_query(server, query_rlb, NULL,
 					      sizeof(query_rlb),
-					      reset_timeout_ms);
+					      reset_timeout_ms, NULL, NULL);
 			if (rc == NOT_OK_RESPONSE) {
 				goto error;
 			}
@@ -192,7 +193,8 @@ int od_reset(od_server_t *server)
 	if (route->rule->pool->discard) {
 		char query_discard[] = RESET_COMMENT "DISCARD ALL";
 		rc = od_backend_query(server, query_discard, NULL,
-				      sizeof(query_discard), reset_timeout_ms);
+				      sizeof(query_discard), reset_timeout_ms,
+				      NULL, NULL);
 		if (rc == NOT_OK_RESPONSE) {
 			goto error;
 		}
@@ -204,7 +206,8 @@ int od_reset(od_server_t *server)
 		char query_discard[] = RESET_COMMENT
 			"SET SESSION AUTHORIZATION DEFAULT;RESET ALL;CLOSE ALL;UNLISTEN *;SELECT pg_advisory_unlock_all();DISCARD SEQUENCES;DISCARD TEMP;";
 		rc = od_backend_query(server, query_discard, NULL,
-				      sizeof(query_discard), reset_timeout_ms);
+				      sizeof(query_discard), reset_timeout_ms,
+				      NULL, NULL);
 		if (rc == NOT_OK_RESPONSE) {
 			goto error;
 		}
@@ -213,7 +216,7 @@ int od_reset(od_server_t *server)
 		rc = od_backend_query(
 			server, route->rule->pool->discard_query, NULL,
 			strlen(route->rule->pool->discard_query) + 1,
-			reset_timeout_ms);
+			reset_timeout_ms, NULL, NULL);
 		if (rc == NOT_OK_RESPONSE) {
 			goto error;
 		}
@@ -265,6 +268,13 @@ int od_reset(od_server_t *server)
 		} else {
 			machine_msg_free(stream);
 		}
+	}
+
+	/* Capture after cleanup, before this backend can serve another client.
+	 * Do not infer writes from SQL: functions, batches and extended queries
+	 * can all advance WAL without being classified by the query parser. */
+	if (od_rwr_capture_lsn(server->client, server) != OK_RESPONSE) {
+		goto error;
 	}
 
 	if (od_readahead_unread(&server->io.readahead) > 0) {

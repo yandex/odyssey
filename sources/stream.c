@@ -69,6 +69,9 @@ typedef struct {
 
 	/* stop criteria */
 	stream_stop_t stop;
+
+	od_stream_data_row_handler_t data_row_handler;
+	void *data_row_arg;
 } stream_t;
 
 static int server_is_fully_handled(stream_t *stream, kiwi_be_type_t type)
@@ -82,6 +85,8 @@ static int server_is_fully_handled(stream_t *stream, kiwi_be_type_t type)
 	case KIWI_BE_COPY_OUT_RESPONSE:
 	case KIWI_BE_COMMAND_COMPLETE:
 		return 1;
+	case KIWI_BE_DATA_ROW:
+		return stream->data_row_handler != NULL;
 	default:
 		break;
 	}
@@ -112,12 +117,16 @@ static inline int stream_must_stop(stream_t *stream)
 	}
 }
 
-static void stream_init(stream_t *stream, int nresponses)
+static void stream_init(stream_t *stream, int nresponses,
+			od_stream_data_row_handler_t data_row_handler,
+			void *data_row_arg)
 {
 	stream->msg = NULL;
 	stream->msg_wpos = 0;
 	stream->msg_left = 0;
 	stream->skip_left = 0;
+	stream->data_row_handler = data_row_handler;
+	stream->data_row_arg = data_row_arg;
 
 	memset(&stream->stop, 0, sizeof(stream_stop_t));
 	if (nresponses > 0) {
@@ -242,6 +251,12 @@ stream_handle_message(stream_t *stream, od_server_t *server, char *data,
 		if (rc == -1) {
 			od_gerror(client, server, "can't update parameter");
 			return OD_ESERVER_READ;
+		}
+		break;
+	case KIWI_BE_DATA_ROW:
+		if (stream->data_row_handler != NULL) {
+			stream->data_row_handler(stream->data_row_arg, data,
+						 size);
 		}
 		break;
 
@@ -500,10 +515,10 @@ static int readahead_empty(od_readahead_t *ra)
 	return od_readahead_unread(ra) == 0;
 }
 
-static od_frontend_status_t
-od_stream_server_impl(od_server_t *server, int is_service, int ignore_errors,
-		      int nresponses, uint32_t timeout_ms,
-		      od_wait_event_t wait_event)
+static od_frontend_status_t od_stream_server_impl(
+	od_server_t *server, int is_service, int ignore_errors, int nresponses,
+	uint32_t timeout_ms, od_wait_event_t wait_event,
+	od_stream_data_row_handler_t data_row_handler, void *data_row_arg)
 {
 	od_frontend_status_t status = OD_OK;
 	int rc;
@@ -511,7 +526,7 @@ od_stream_server_impl(od_server_t *server, int is_service, int ignore_errors,
 	od_client_t *client = server->client;
 
 	stream_t stream;
-	stream_init(&stream, nresponses);
+	stream_init(&stream, nresponses, data_row_handler, data_row_arg);
 
 	/*
 	 * set up the server io operations to be interrupted if
@@ -594,7 +609,7 @@ od_frontend_status_t od_stream_server_until_rfq(od_server_t *server,
 {
 	return od_stream_server_impl(server, 0 /* is_service */,
 				     0 /* ignore_errors */, 0 /* nresponses */,
-				     timeout_ms, wait_event);
+				     timeout_ms, wait_event, NULL, NULL);
 }
 
 od_frontend_status_t
@@ -603,8 +618,18 @@ od_service_stream_server_until_rfq(od_server_t *server, int ignore_errors,
 				   od_wait_event_t wait_event)
 {
 	return od_stream_server_impl(server, 1 /* is_service */, ignore_errors,
-				     0 /* nresponses */, timeout_ms,
-				     wait_event);
+				     0 /* nresponses */, timeout_ms, wait_event,
+				     NULL, NULL);
+}
+
+od_frontend_status_t od_service_stream_server_until_rfq_with_callback(
+	od_server_t *server, int ignore_errors, uint32_t timeout_ms,
+	od_wait_event_t wait_event,
+	od_stream_data_row_handler_t data_row_handler, void *data_row_arg)
+{
+	return od_stream_server_impl(server, 1 /* is_service */, ignore_errors,
+				     0 /* nresponses */, timeout_ms, wait_event,
+				     data_row_handler, data_row_arg);
 }
 
 od_frontend_status_t
@@ -614,7 +639,7 @@ od_stream_server_exact_completes(od_server_t *server, int n,
 {
 	return od_stream_server_impl(server, 0 /* is_service */,
 				     0 /* ignore_errors */, n /* nresponses */,
-				     timeout_ms, wait_event);
+				     timeout_ms, wait_event, NULL, NULL);
 }
 
 od_frontend_status_t od_stream_server_sync(od_server_t *server,
@@ -623,7 +648,7 @@ od_frontend_status_t od_stream_server_sync(od_server_t *server,
 {
 	return od_stream_server_impl(server, 0 /* is_service */,
 				     0 /* ignore_errors */, 0 /* nresponses */,
-				     timeout_ms, wait_event);
+				     timeout_ms, wait_event, NULL, NULL);
 }
 
 /*

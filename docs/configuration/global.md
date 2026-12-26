@@ -88,6 +88,7 @@ megabytes) and is rejected by time-valued options.
 | `keepalive_probes`                         | int              | `3`         | SIGHUP  | Probes before killing conn                            |
 | `keepalive_usr_timeout`                    | int (ms)         | `0`         | SIGHUP  | 0 = use system default (`TCP_USER_TIMEOUT`); negative = pick automatically |
 | `backend_connect_timeout_ms`               | int (ms)         | `30000`     | SIGHUP  | Backend connection timeout                            |
+| `rwr_wait_timeout`                         | duration (ms)    | `60000`     | SIGHUP  | Server-side timeout for the RWR `WAIT FOR LSN` query; 0 = no timeout  |
 | `coroutine_stack_size`                     | int (pages)      | `16`        | restart | Coroutine stack size (client/worker coroutines); values below 16 are not recommended |
 | `system_coroutine_stack_size`              | int (pages)      | `64`        | restart | Coroutine stack size for internal system coroutines   |
 | `client_max`                               | int              | `0`         | SIGHUP  | Max client connections (0/unset = no global limit); per-listen reserve via `reserved_clients` |
@@ -529,6 +530,15 @@ When the value is negative, Odyssey picks an appropriate timeout as
 Timeout for connection to backend (postgres). Default value is 30000 (30 secs)
 
 `backend_connect_timeout_ms 20000`
+
+## **rwr_wait_timeout**
+*duration*
+
+Server-side timeout for the `WAIT FOR LSN` query used by read-your-writes
+consistency. Defaults to 60 seconds. Set to 0 for no timeout. A user rule can
+override this value.
+
+`rwr_wait_timeout 60s`
 
 ## **coroutine\_stack\_size**
 *integer*
