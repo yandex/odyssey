@@ -550,6 +550,7 @@ set(od_test_src
     tests/machinarium/test_tls0.c
     tests/machinarium/test_tls_socket_bio.c
     tests/machinarium/test_tls_verify_error.c
+    tests/machinarium/test_tls_uri_san.c
     tests/machinarium/test_tls_handshake_peer_close.c
     tests/machinarium/test_tls_cache.c
     tests/machinarium/test_tls_unix_socket.c
@@ -585,6 +586,7 @@ set(od_test_src
     tests/odyssey/test_sql_full_parser.c
     tests/odyssey/test_console_parser.c
     tests/odyssey/test_config_field.c
+    tests/odyssey/test_spiffe.c
     tests/odyssey/test_autoconf.c
     tests/odyssey/test_soft_oom.c
     tests/odyssey/test_wait_event.c)
@@ -593,6 +595,11 @@ include_directories("${PROJECT_SOURCE_DIR}/tests")
 include_directories("${PROJECT_BINARY_DIR}/tests")
 
 file(COPY tests/machinarium/ca.crt DESTINATION machinarium)
+file(COPY tests/machinarium/ca-spiffe.crt DESTINATION machinarium)
+file(COPY tests/machinarium/client-spiffe.crt DESTINATION machinarium)
+file(COPY tests/machinarium/client-2uri.crt DESTINATION machinarium)
+file(COPY tests/machinarium/client-uri-dns.crt DESTINATION machinarium)
+file(COPY tests/machinarium/client-nosan.crt DESTINATION machinarium)
 file(COPY tests/machinarium/client.crt DESTINATION machinarium)
 file(COPY tests/machinarium/client.key DESTINATION machinarium)
 file(COPY tests/machinarium/server.crt DESTINATION machinarium)

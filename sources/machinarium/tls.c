@@ -12,6 +12,7 @@
 #include <openssl/conf.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
+#include <openssl/x509v3.h>
 
 #include <machinarium/machinarium.h>
 #include <machinarium/tls.h>
@@ -33,6 +34,7 @@
 #define BIO_get_data(bio) ((bio)->ptr)
 #define BIO_set_data(bio, data) ((bio)->ptr = (data))
 #define BIO_set_init(bio, value) ((bio)->init = (value))
+#define ASN1_STRING_get0_data(s) ASN1_STRING_data((ASN1_STRING *)(s))
 #endif
 
 static int mm_tls_bio_read(BIO *bio, char *buf, int size)
@@ -759,6 +761,87 @@ error:
 	X509_free(cert);
 	if (common_name) {
 		OPENSSL_free(common_name);
+	}
+	return -1;
+}
+
+int mm_tls_get_uri_san(mm_io_t *io, char **uri)
+{
+	X509 *cert = NULL;
+	GENERAL_NAMES *names = NULL;
+	GENERAL_NAME *name = NULL;
+	const ASN1_STRING *uri_san = NULL;
+	const unsigned char *uri_data = NULL;
+	char *copy = NULL;
+	int uri_len = 0;
+	int uri_count = 0;
+	int uri_idx = -1;
+	int i;
+
+	mm_tls_error_reset(io);
+
+	*uri = NULL;
+
+	cert = SSL_get_peer_certificate(io->tls_ssl);
+	if (cert == NULL) {
+		mm_tls_error(io, "SSL_get_peer_certificate()");
+		return -1;
+	}
+	names = X509_get_ext_d2i(cert, NID_subject_alt_name, NULL, NULL);
+	if (names == NULL) {
+		mm_tls_error(io, "TLS certificate has no URI SAN");
+		goto error;
+	}
+	for (i = 0; i < sk_GENERAL_NAME_num(names); i++) {
+		name = sk_GENERAL_NAME_value(names, i);
+		if (name->type != GEN_URI) {
+			continue;
+		}
+		uri_count++;
+		uri_idx = i;
+	}
+	if (uri_count == 0) {
+		mm_tls_error(io, "TLS certificate has no URI SAN");
+		goto error;
+	}
+	if (uri_count > 1) {
+		mm_tls_error(io, "TLS certificate has more than one URI SAN");
+		goto error;
+	}
+	name = sk_GENERAL_NAME_value(names, uri_idx);
+	uri_san = name->d.uniformResourceIdentifier;
+	uri_len = ASN1_STRING_length(uri_san);
+	uri_data = ASN1_STRING_get0_data(uri_san);
+	if (uri_data == NULL || uri_len < 0) {
+		mm_tls_error(io, "ASN1_STRING_get0_data()");
+		goto error;
+	}
+	if (memchr(uri_data, '\0', (size_t)uri_len) != NULL) {
+		mm_tls_error(io, "NUL byte in URI SAN, probably a malicious "
+				 "peer certificate");
+		goto error;
+	}
+	copy = mm_malloc((size_t)uri_len + 1);
+	if (copy == NULL) {
+		mm_tls_error(io, "mm_malloc()");
+		goto error;
+	}
+	memcpy(copy, uri_data, (size_t)uri_len);
+	copy[uri_len] = 0;
+
+	GENERAL_NAMES_free(names);
+	X509_free(cert);
+
+	*uri = copy;
+	return 0;
+
+error:
+	if (names) {
+		GENERAL_NAMES_free(names);
+	}
+	X509_free(cert);
+	if (copy) {
+		mm_free(copy);
 	}
 	return -1;
 }

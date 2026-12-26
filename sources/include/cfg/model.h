@@ -323,6 +323,13 @@ typedef struct od_cfg_rule_auth_common_name {
 	int is_default;
 } od_cfg_rule_auth_common_name_t;
 
+typedef struct od_cfg_rule_auth_spiffe_id {
+	od_cfg_location_t location;
+
+	char *name;
+	od_cfg_location_t name_location;
+} od_cfg_rule_auth_spiffe_id_t;
+
 typedef struct od_cfg_ldap_storage_credentials {
 	od_cfg_location_t location;
 
@@ -373,6 +380,10 @@ struct od_cfg_route {
 	od_cfg_rule_auth_common_name_t **auth_common_names;
 	size_t auth_common_names_count;
 	size_t auth_common_names_capacity;
+
+	od_cfg_rule_auth_spiffe_id_t **auth_spiffe_ids;
+	size_t auth_spiffe_ids_count;
+	size_t auth_spiffe_ids_capacity;
 
 	od_cfg_string_field_t authentication;
 	od_cfg_string_field_t auth_module;
@@ -459,6 +470,11 @@ od_cfg_user_route_add_ldap_creds(od_cfg_route_t *r, od_cfg_location_t location,
 od_cfg_rule_auth_common_name_t *od_cfg_user_route_add_auth_common_name(
 	od_cfg_route_t *r, char *name, int is_default,
 	od_cfg_location_t location, od_cfg_location_t name_location);
+
+od_cfg_rule_auth_spiffe_id_t *
+od_cfg_user_route_add_auth_spiffe_id(od_cfg_route_t *r, char *name,
+				     od_cfg_location_t location,
+				     od_cfg_location_t name_location);
 
 typedef struct od_cfg_database {
 	od_cfg_location_t location;

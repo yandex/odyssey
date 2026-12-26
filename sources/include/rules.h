@@ -58,6 +58,11 @@ struct od_rule_auth {
 	od_list_t link;
 };
 
+struct od_rule_auth_spiffe_id {
+	char *spiffe_id;
+	od_list_t link;
+};
+
 typedef enum {
 	OD_RULE_ROLE_ADMIN,
 	OD_RULE_ROLE_STAT,
@@ -131,6 +136,8 @@ struct od_rule {
 	int auth_common_name_default;
 	od_list_t auth_common_names;
 	int auth_common_names_count;
+	od_list_t auth_spiffe_ids;
+	int auth_spiffe_ids_count;
 
 	int enable_mdb_iamproxy_auth;
 	char *mdb_iamproxy_socket_path;
@@ -279,7 +286,7 @@ od_rule_t *od_rules_add_new_rule(od_rules_t *rules, const char *dbname,
 
 void od_rules_ref(od_rule_t *);
 void od_rules_unref(od_rule_t *);
-int od_rules_compare(od_rule_t *, od_rule_t *);
+int od_rules_rule_compare(od_rule_t *, od_rule_t *);
 
 od_rule_t *od_rules_forward(od_rules_t *, const kiwi_be_startup_t *startup,
 			    struct sockaddr_storage *, int);
@@ -319,6 +326,12 @@ od_rule_ldap_storage_credentials_add(od_rule_t *rule,
 od_rule_auth_t *od_rules_auth_add(od_rule_t *);
 
 void od_rules_auth_free(od_rule_auth_t *);
+
+od_rule_auth_spiffe_id_t *od_rules_auth_spiffe_id_add(od_rule_t *);
+
+void od_rules_auth_spiffe_id_free(od_rule_auth_spiffe_id_t *);
+
+int od_rules_spiffe_id_valid(const char *spiffe_id);
 
 od_retcode_t od_rules_groups_checkers_run(od_logger_t *logger,
 					  od_rules_t *rules);

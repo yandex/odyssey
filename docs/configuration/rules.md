@@ -30,6 +30,7 @@ A special `user default` is used when no user is matched.
 | authentication                    | string (none/block/clear_text/external/md5/scram-sha-256/cert) | — (not set)   | runtime (new connections) | Must be set per rule; validated to one of: none, block, clear_text, md5, scram-sha-256, cert. If omitted, config validation errors ("authentication mode is not defined"). |
 | password                          | string                                 | — (not set)   | runtime (new connections) | Route auth secret (plain, MD5 hash, or SCRAM secret).                                                                                                                      |
 | auth_common_name                  | string/list + keyword default          | — (none)      | runtime (new connections) | For cert auth. You can list CNs; special keyword default toggles "accept any CN" for certificates.                                                                         |
+| auth_spiffe_id                    | string/list                            | — (none)      | runtime (new connections) | For cert auth. SPIFFE X.509-SVID URI SANs to accept; matched exactly and case-sensitively. Mutually exclusive with auth_common_name.                                        |
 | auth_query                        | string                                 | — (not set)   | runtime (new connections) | External auth SQL query; optional parameter for custom authentication logic.                                                                                               |
 | auth_pam_service                  | string                                 | — (not set)   | runtime (new connections) | PAM service name (only available if PAM support is compiled in).                                                                                                           |
 | client_max                        | integer                                | 0             | runtime (new connections) | Per-route client connection limit; 0 = unlimited connections.                                                                                                              |
@@ -99,6 +100,7 @@ Set route authentication method. Supported:
 "md5"        	- PostgreSQL md5 authentication
 "scram-sha-256" - PostgreSQL scram-sha-256 authentication
 "cert"       	- Compare client certificate Common Name against auth_common_name's
+                or its SPIFFE ID (URI SAN) against auth_spiffe_id's
 ```
 
 `authentication "none"`
@@ -132,6 +134,37 @@ Set 'default' to check for the current user.
 auth_common_name default
 auth_common_name "test"
 ```
+
+---
+
+## **auth\_spiffe\_id**
+
+*string*
+
+Specify SPIFFE IDs to check for "cert" authentication method. The client
+certificate must be an X.509-SVID: it must carry exactly one URI SAN, which
+is compared byte-for-byte (case-sensitive, no wildcards) against the
+configured values. If more than one SPIFFE ID is defined, all of them
+will be checked until a match is found.
+
+Unlike `auth_common_name`, the match is exact and case-sensitive, and the
+option cannot be combined with `auth_common_name` (including its `default`
+form) on the same route. A route using `auth_spiffe_id` must have
+`authentication "cert"` set, and duplicate values are rejected.
+
+```
+auth_spiffe_id "spiffe://example.org/ns/grafana/sa/grafana"
+```
+
+Client certificates are only requested when the listener runs with
+`tls "require"`, `tls "verify_ca"` or `tls "verify_full"`, and
+`tls_ca_file` must be set on the listener so the presented certificate
+chain can be verified; `tls "allow"` and `tls "prefer"` listeners cannot
+perform certificate authentication.
+
+Rotating the workload's SVID (re-issuing the certificate with the same
+SPIFFE ID) requires no reload: only the certificate presented at
+connection time is checked.
 
 ---
 
@@ -1100,6 +1133,7 @@ database default {
 #		password ""
 #		auth_common_name default
 #		auth_common_name "test"
+#		auth_spiffe_id "spiffe://example.org/ns/default/sa/default"
 #		auth_query "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
 #		auth_query_db ""
 #		auth_query_user ""

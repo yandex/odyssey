@@ -250,6 +250,14 @@ static void od_cfg_user_route_free(od_cfg_route_t *user)
 	}
 	od_free(user->auth_common_names);
 
+	for (size_t i = 0; i < user->auth_spiffe_ids_count; ++i) {
+		od_free(user->auth_spiffe_ids[i]->name);
+		od_cfg_location_free(&user->auth_spiffe_ids[i]->location);
+		od_cfg_location_free(&user->auth_spiffe_ids[i]->name_location);
+		od_free(user->auth_spiffe_ids[i]);
+	}
+	od_free(user->auth_spiffe_ids);
+
 	for (size_t i = 0; i < user->ldap_storage_credentials_count; ++i) {
 		od_free(user->ldap_storage_credentials[i]->name);
 		od_cfg_string_field_free(&user->ldap_storage_credentials[i]
@@ -675,6 +683,41 @@ od_cfg_rule_auth_common_name_t *od_cfg_user_route_add_auth_common_name(
 
 	r->auth_common_names[r->auth_common_names_count++] = cn;
 	return cn;
+}
+
+od_cfg_rule_auth_spiffe_id_t *
+od_cfg_user_route_add_auth_spiffe_id(od_cfg_route_t *r, char *name,
+				     od_cfg_location_t location,
+				     od_cfg_location_t name_location)
+{
+	if (r->auth_spiffe_ids_count == r->auth_spiffe_ids_capacity) {
+		size_t new_capacity = r->auth_spiffe_ids_capacity == 0 ?
+					      16 :
+					      r->auth_spiffe_ids_capacity * 2;
+		od_cfg_rule_auth_spiffe_id_t **new_items = od_realloc(
+			r->auth_spiffe_ids,
+			sizeof(od_cfg_rule_auth_spiffe_id_t *) * new_capacity);
+
+		if (new_items == NULL) {
+			return NULL;
+		}
+
+		r->auth_spiffe_ids = new_items;
+		r->auth_spiffe_ids_capacity = new_capacity;
+	}
+
+	od_cfg_rule_auth_spiffe_id_t *sid = od_malloc(sizeof(*sid));
+	if (sid == NULL) {
+		return NULL;
+	}
+	memset(sid, 0, sizeof(*sid));
+
+	sid->name = name;
+	sid->location = od_cfg_location_copy(location);
+	sid->name_location = od_cfg_location_copy(name_location);
+
+	r->auth_spiffe_ids[r->auth_spiffe_ids_count++] = sid;
+	return sid;
 }
 
 od_cfg_route_t *od_cfg_database_add_user(

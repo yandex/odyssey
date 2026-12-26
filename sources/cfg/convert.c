@@ -791,6 +791,61 @@ static int convert_rule_settings(const od_cfg_route_t *cfg, od_list_t *spools,
 		}
 	}
 
+	for (size_t i = 0; i < cfg->auth_spiffe_ids_count; ++i) {
+		od_cfg_rule_auth_spiffe_id_t *sid = cfg->auth_spiffe_ids[i];
+		if (!od_rules_spiffe_id_valid(sid->name)) {
+			od_cfg_diag_error(diags, sid->name_location,
+					  "'%s' is not a valid SPIFFE ID",
+					  sid->name);
+			goto error;
+		}
+		for (size_t j = 0; j < i; ++j) {
+			if (strcmp(cfg->auth_spiffe_ids[j]->name, sid->name) ==
+			    0) {
+				od_cfg_diag_error(
+					diags, sid->name_location,
+					"duplicate auth_spiffe_id '%s'",
+					sid->name);
+				goto error;
+			}
+		}
+	}
+
+	if (cfg->auth_spiffe_ids_count > 0) {
+		if (cfg->authentication.seen.is_set &&
+		    strcmp(cfg->authentication.value, "cert") != 0) {
+			od_cfg_diag_error(
+				diags, cfg->auth_spiffe_ids[0]->location,
+				"auth_spiffe_id is only supported with authentication \"cert\"");
+			goto error;
+		}
+		if (cfg->auth_common_names_count > 0) {
+			od_cfg_diag_error(
+				diags, cfg->auth_spiffe_ids[0]->location,
+				"auth_spiffe_id and auth_common_name cannot be specified together");
+			goto error;
+		}
+	}
+
+	for (size_t i = 0; i < cfg->auth_spiffe_ids_count; ++i) {
+		od_cfg_rule_auth_spiffe_id_t *sid = cfg->auth_spiffe_ids[i];
+
+		od_rule_auth_spiffe_id_t *auth =
+			od_rules_auth_spiffe_id_add(rule);
+		if (auth == NULL) {
+			od_cfg_diag_error(diags, sid->location,
+					  "can't allocate rule auth");
+			goto error;
+		}
+
+		auth->spiffe_id = od_strdup(sid->name);
+		if (auth->spiffe_id == NULL) {
+			od_cfg_diag_error(diags, sid->location,
+					  "can't allocate spiffe id");
+			goto error;
+		}
+	}
+
 	COPY_STR(cfg->auth_module, rule->auth_module, diags);
 	COPY_BOOL(cfg->enable_mdb_iamproxy_auth,
 		  rule->enable_mdb_iamproxy_auth);

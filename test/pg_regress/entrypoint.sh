@@ -145,4 +145,10 @@ do_test az_aware 6432 postgres
 
 do_test tsa_promote 6432 postgres
 
+# psql 18 verifies the server certificate by default, so the regress
+# driver connection needs the suite CA to trust the TLS listener
+export PGSSLROOTCERT=/home/postgres/regress/tests/tls_spiffe/certs/root.crt
+do_test tls_spiffe 6432 postgres
+unset PGSSLROOTCERT
+
 do_isolation_test
