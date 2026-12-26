@@ -1665,14 +1665,19 @@ static od_frontend_status_t run_parse_shadow(od_xplan_entry_t *ps,
 		break;
 	case KIWI_BE_ERROR_RESPONSE:
 		/*
-		 * i think this ErrorResponse is nearly impossible on shadow parsing
-		 * but lets handle it, just in case
+		 * the statement can not be prepared on this backend anymore
+		 * (e.g. its table was dropped): the client gets the error
+		 * instead of the response to its Bind/Describe, and the
+		 * backend skips everything until Sync
 		 */
 		od_backend_error(server, machine_msg_data(msg),
 				 machine_msg_size(msg));
-		od_error(&instance->logger, client, server,
-			 "run_parse_shadow: ErrorResponse met");
-		status = OD_ESERVER_READ;
+		server->xproto_err = 1;
+		status = OD_OK;
+		if (od_io_write(&client->io, msg, timeout_ms,
+				OD_WAIT_QUERY_CLIENT_WRITE) != 0) {
+			status = OD_ECLIENT_WRITE;
+		}
 		break;
 	default:
 		od_error(
