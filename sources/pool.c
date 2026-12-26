@@ -82,6 +82,11 @@ int od_rule_pool_compare(od_rule_pool_t *a, od_rule_pool_t *b)
 		return 0;
 	}
 
+	/* pool_smart_discard */
+	if (a->smart_discard != b->smart_discard) {
+		return 0;
+	}
+
 	/* cancel */
 	if (a->cancel != b->cancel) {
 		return 0;
