@@ -14,7 +14,8 @@ struct kiwi_fe_arg {
 };
 
 KIWI_API static inline machine_msg_t *
-kiwi_fe_write_startup_message(machine_msg_t *msg, int argc, kiwi_fe_arg_t *argv)
+kiwi_fe_write_startup_message(machine_msg_t *msg, uint32_t proto_version,
+			      int argc, kiwi_fe_arg_t *argv)
 {
 	int size = sizeof(uint32_t) + /* len */
 		   sizeof(uint32_t) + /* version */
@@ -36,7 +37,7 @@ kiwi_fe_write_startup_message(machine_msg_t *msg, int argc, kiwi_fe_arg_t *argv)
 	/* len */
 	kiwi_write32(&pos, size);
 	/* version */
-	kiwi_write32(&pos, PG_PROTOCOL_LATEST);
+	kiwi_write32(&pos, proto_version);
 	/* arguments */
 	for (i = 0; i < argc; i++) {
 		kiwi_write(&pos, argv[i].name, argv[i].len);

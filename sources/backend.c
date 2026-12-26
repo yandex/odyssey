@@ -405,9 +405,10 @@ int od_backend_startup(od_server_t *server, kiwi_params_t *route_params,
 	}
 
 	machine_msg_t *msg;
-	/* Offer the maximum version; PostgreSQL may negotiate down to 3.0. */
-	server->proto_version = PG_PROTOCOL_LATEST;
-	msg = kiwi_fe_write_startup_message(NULL, argc, argv);
+	/* Offer 3.0 proto for cases we are working with old apps, like odyssey < 1.7.0  */
+	server->proto_version = PG_PROTOCOL(3, 0);
+	msg = kiwi_fe_write_startup_message(NULL, server->proto_version, argc,
+					    argv);
 	if (msg == NULL) {
 		return -1;
 	}
