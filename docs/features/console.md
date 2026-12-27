@@ -49,6 +49,17 @@ without restarting Odyssey.
 
 `reload`
 
+## drop servers
+
+Mark backend connections using the specified storage to close when released.
+If the storage is omitted, connections for all storages are marked. Active
+connections close when their clients release them; idle connections are closed
+by the router cleanup.
+
+`drop servers [storage]`
+
+`reconnect [storage]` is an alias for `drop servers [storage]`.
+
 ## alter system
 
 This command saves global configuration changes, like `ALTER SYSTEM`
@@ -178,6 +189,16 @@ The client counters distinguish three different client states, which is easy to 
 A client that starts to queue moves out of `cl_waiting` into `cl_queue`, so `cl_waiting`
 can drop exactly when the pool becomes saturated. Use `cl_queue` and `maxwait` to detect
 pool exhaustion.
+
+### show time_quantiles
+
+Write the latency quantiles of `show pools_extended` aggregated across all
+routes (requires the `quantiles` option to be configured)
+
+`show time_quantiles`
+
+Returns a single row with a `query_<q>`/`transaction_<q>`/`client_lifetime_<q>`
+triple per configured quantile (in microseconds), merged over all routes.
 
 ### show storages
 

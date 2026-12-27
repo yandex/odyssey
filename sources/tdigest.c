@@ -110,7 +110,15 @@ void td_safe_free(td_histogram_t *h)
 void td_copy(td_histogram_t *dst, td_histogram_t *src)
 {
 	od_assert(dst->compression == src->compression);
-	memcpy(dst, src, td_required_buf_size(src->compression));
+	mm_sleeplock_lock(&src->lock);
+	dst->compression = src->compression;
+	dst->cap = src->cap;
+	dst->merged_nodes = src->merged_nodes;
+	dst->unmerged_nodes = src->unmerged_nodes;
+	dst->merged_count = src->merged_count;
+	dst->unmerged_count = src->unmerged_count;
+	memcpy(dst->nodes, src->nodes, src->cap * sizeof(node_t));
+	mm_sleeplock_unlock(&src->lock);
 }
 
 void td_free(td_histogram_t *h)

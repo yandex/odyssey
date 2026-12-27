@@ -204,19 +204,20 @@ static inline int od_console_show_help(machine_msg_t *stream)
 	char *message =
 		"\n"
 		"Console usage\n"
-		"\tSHOW STATS|HELP|POOLS|POOLS_EXTENDED|DATABASES|SERVER_PREP_STMTS|SERVERS|CLIENTS|HOST_UTILIZATION\n"
+		"\tSHOW STATS|HELP|POOLS|POOLS_EXTENDED|TIME_QUANTILES|DATABASES|SERVER_PREP_STMTS|SERVERS|CLIENTS|HOST_UTILIZATION\n"
 		"\tSHOW LISTS|INSTANCE|ERRORS|ERRORS_PER_ROUTE|VERSION|VERSION_EXTENDED|LISTEN|STORAGES\n"
 		"\tSHOW CONFIG|RULES|IS_PAUSED|GLOBAL_PREPARED_STATEMENTS|TSA_CACHE|WAIT_EVENTS\n"
 		"\tSHOW BACKEND_RESET_STATS\n"
 		"\tKILL_CLIENT <client_id>\n"
 		"\tRELOAD\n"
+		"\tRECONNECT [storage]\n"
 		"\tGC\n"
 		"\tPAUSE\n"
 		"\tRESUME\n"
 		"\tSET key=arg\n"
 		"\tALTER SYSTEM SET key = value|RESET key|RESET ALL\n"
 		"\tCREATE <module_path>\n"
-		"\tDROP SERVERS|MODULE <servers>|<module>";
+		"\tDROP SERVERS [storage]|MODULE <servers>|<module>";
 	stream = kiwi_be_write_notice_console_usage(stream, message);
 
 	int rc = kiwi_be_write_complete(stream, "SHOW", 5);
@@ -652,6 +653,66 @@ static inline od_retcode_t od_console_show_quantiles(
 	return rc;
 }
 
+static inline od_retcode_t
+od_console_add_quantile_columns(machine_msg_t *msg, const double *quantiles,
+				int quantiles_count)
+{
+	char caption[KIWI_MAX_VAR_SIZE];
+	for (int i = 0; i < quantiles_count; i++) {
+		int caption_len = od_snprintf(caption, sizeof(caption),
+					      "query_%.6g", quantiles[i]);
+		int rc = kiwi_be_write_row_description_add(msg, 0, caption,
+							   caption_len, 0, 0,
+							   PG_INT8OID,
+							   PG_INT8_LEN, 0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+		caption_len = od_snprintf(caption, sizeof(caption),
+					  "transaction_%.6g", quantiles[i]);
+		rc = kiwi_be_write_row_description_add(msg, 0, caption,
+						       caption_len, 0, 0,
+						       PG_INT8OID, PG_INT8_LEN,
+						       0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+		caption_len = od_snprintf(caption, sizeof(caption),
+					  "client_lifetime_%.6g", quantiles[i]);
+		rc = kiwi_be_write_row_description_add(msg, 0, caption,
+						       caption_len, 0, 0,
+						       PG_INT8OID, PG_INT8_LEN,
+						       0, 0);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
+		}
+	}
+	return OK_RESPONSE;
+}
+
+static inline void od_console_merge_route_quantiles(
+	od_route_t *route, td_histogram_t *transactions_hgram,
+	td_histogram_t *queries_hgram, td_histogram_t *client_lifetime_hgram,
+	td_histogram_t *freeze_hgram, td_histogram_t *common_transactions_hgram,
+	td_histogram_t *common_queries_hgram,
+	td_histogram_t *common_client_lifetime_hgram)
+{
+	if (!route->stats.enable_quantiles) {
+		return;
+	}
+	for (size_t i = 0; i < QUANTILES_WINDOW; ++i) {
+		td_copy(freeze_hgram, route->stats.transaction_hgram[i]);
+		td_merge(transactions_hgram, freeze_hgram);
+		td_copy(freeze_hgram, route->stats.query_hgram[i]);
+		td_merge(queries_hgram, freeze_hgram);
+		td_copy(freeze_hgram, route->stats.client_lifetime_hgram[i]);
+		td_merge(client_lifetime_hgram, freeze_hgram);
+	}
+	td_merge(common_transactions_hgram, transactions_hgram);
+	td_merge(common_queries_hgram, queries_hgram);
+	td_merge(common_client_lifetime_hgram, client_lifetime_hgram);
+}
+
 static inline int od_console_show_pools_add_cb(od_route_t *route, void **argv)
 {
 	int offset;
@@ -820,23 +881,11 @@ static inline int od_console_show_pools_add_cb(od_route_t *route, void **argv)
 			rc = NOT_OK_RESPONSE;
 			goto error;
 		}
-		if (route->stats.enable_quantiles) {
-			for (size_t i = 0; i < QUANTILES_WINDOW; ++i) {
-				td_copy(freeze_hgram,
-					route->stats.transaction_hgram[i]);
-				td_merge(transactions_hgram, freeze_hgram);
-				td_copy(freeze_hgram,
-					route->stats.query_hgram[i]);
-				td_merge(queries_hgram, freeze_hgram);
-				td_copy(freeze_hgram,
-					route->stats.client_lifetime_hgram[i]);
-				td_merge(client_lifetime_hgram, freeze_hgram);
-			}
-			td_merge(common_transactions_hgram, transactions_hgram);
-			td_merge(common_queries_hgram, queries_hgram);
-			td_merge(common_client_lifetime_hgram,
-				 client_lifetime_hgram);
-		}
+		od_console_merge_route_quantiles(
+			route, transactions_hgram, queries_hgram,
+			client_lifetime_hgram, freeze_hgram,
+			common_transactions_hgram, common_queries_hgram,
+			common_client_lifetime_hgram);
 		rc = od_console_show_quantiles(stream, offset, *quantiles_count,
 					       quantiles, transactions_hgram,
 					       queries_hgram,
@@ -1093,35 +1142,10 @@ static inline int od_console_show_pools(od_client_t *client,
 			return NOT_OK_RESPONSE;
 		}
 
-		for (int i = 0; i < quantiles_count; i++) {
-			char caption[KIWI_MAX_VAR_SIZE];
-			int caption_len;
-			caption_len = od_snprintf(caption, sizeof(caption),
-						  "query_%.6g", quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT4OID,
-				PG_INT4_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
-			caption_len =
-				od_snprintf(caption, sizeof(caption),
-					    "transaction_%.6g", quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT4OID,
-				PG_INT4_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
-			caption_len = od_snprintf(caption, sizeof(caption),
-						  "client_lifetime_%.6g",
-						  quantiles[i]);
-			rc = kiwi_be_write_row_description_add(
-				msg, 0, caption, caption_len, 0, 0, PG_INT8OID,
-				PG_INT8_LEN, 0, 0);
-			if (rc == NOT_OK_RESPONSE) {
-				return NOT_OK_RESPONSE;
-			}
+		rc = od_console_add_quantile_columns(msg, quantiles,
+						     quantiles_count);
+		if (rc == NOT_OK_RESPONSE) {
+			return NOT_OK_RESPONSE;
 		}
 
 		char *connections[] = {
@@ -1203,6 +1227,111 @@ static inline int od_console_show_pools(od_client_t *client,
 			if (rc == NOT_OK_RESPONSE) {
 				goto error;
 			}
+		}
+	}
+	td_safe_free(transactions_hgram);
+	td_safe_free(queries_hgram);
+	td_safe_free(client_lifetime_hgram);
+	return kiwi_be_write_complete(stream, "SHOW", 5);
+error:
+	td_safe_free(transactions_hgram);
+	td_safe_free(queries_hgram);
+	td_safe_free(client_lifetime_hgram);
+	return NOT_OK_RESPONSE;
+}
+
+static inline int od_console_show_time_quantiles_merge_cb(od_route_t *route,
+							  void **argv)
+{
+	td_histogram_t *common_transactions_hgram = argv[0];
+	td_histogram_t *common_queries_hgram = argv[1];
+	td_histogram_t *common_client_lifetime_hgram = argv[2];
+
+	td_histogram_t *transactions_hgram = NULL;
+	td_histogram_t *queries_hgram = NULL;
+	td_histogram_t *client_lifetime_hgram = NULL;
+	td_histogram_t *freeze_hgram = NULL;
+	int rc = 0;
+
+	transactions_hgram = td_new(QUANTILES_COMPRESSION);
+	queries_hgram = td_new(QUANTILES_COMPRESSION);
+	client_lifetime_hgram = td_new(QUANTILES_COMPRESSION);
+	freeze_hgram = td_new(QUANTILES_COMPRESSION);
+	if (transactions_hgram == NULL || queries_hgram == NULL ||
+	    client_lifetime_hgram == NULL || freeze_hgram == NULL) {
+		goto error;
+	}
+	od_route_lock(route);
+	od_console_merge_route_quantiles(
+		route, transactions_hgram, queries_hgram, client_lifetime_hgram,
+		freeze_hgram, common_transactions_hgram, common_queries_hgram,
+		common_client_lifetime_hgram);
+	od_route_unlock(route);
+	goto cleanup;
+error:
+	rc = NOT_OK_RESPONSE;
+cleanup:
+	td_safe_free(transactions_hgram);
+	td_safe_free(queries_hgram);
+	td_safe_free(freeze_hgram);
+	td_safe_free(client_lifetime_hgram);
+	return rc;
+}
+
+static inline int od_console_show_time_quantiles(od_client_t *client,
+						 od_tuple_table_slot_t *tts)
+{
+	machine_msg_t *desc = tts->row_description;
+	machine_msg_t *stream = tts->data_rows;
+	od_assert(stream);
+	od_assert(desc);
+	int rc;
+	od_router_t *router = client->global->router;
+	od_route_t *route = client->route;
+	double *quantiles = route->rule->quantiles;
+	int quantiles_count = route->rule->quantiles_count;
+
+	int offset;
+	machine_msg_t *msg;
+	msg = kiwi_be_write_row_description(desc, &offset);
+	if (msg == NULL) {
+		return NOT_OK_RESPONSE;
+	}
+
+	rc = od_console_add_quantile_columns(msg, quantiles, quantiles_count);
+	if (rc == NOT_OK_RESPONSE) {
+		return NOT_OK_RESPONSE;
+	}
+
+	td_histogram_t *transactions_hgram;
+	td_histogram_t *queries_hgram;
+	td_histogram_t *client_lifetime_hgram;
+	transactions_hgram = td_new(QUANTILES_COMPRESSION);
+	queries_hgram = td_new(QUANTILES_COMPRESSION);
+	client_lifetime_hgram = td_new(QUANTILES_COMPRESSION);
+	if (transactions_hgram == NULL || queries_hgram == NULL ||
+	    client_lifetime_hgram == NULL) {
+		goto error;
+	}
+	void *argv[] = { transactions_hgram, queries_hgram,
+			 client_lifetime_hgram };
+	rc = od_router_foreach(router, od_console_show_time_quantiles_merge_cb,
+			       argv);
+	if (rc == NOT_OK_RESPONSE) {
+		goto error;
+	}
+	{
+		int offset;
+		msg = kiwi_be_write_data_row(stream, &offset);
+		if (msg == NULL) {
+			goto error;
+		}
+		rc = od_console_show_quantiles(stream, offset, quantiles_count,
+					       quantiles, transactions_hgram,
+					       queries_hgram,
+					       client_lifetime_hgram);
+		if (rc == NOT_OK_RESPONSE) {
+			goto error;
 		}
 	}
 	td_safe_free(transactions_hgram);
@@ -2634,6 +2763,7 @@ typedef enum {
 	OD_SHOW_HELP,
 	OD_SHOW_POOLS,
 	OD_SHOW_POOLS_EXTENDED,
+	OD_SHOW_TIME_QUANTILES,
 	OD_SHOW_DATABASES,
 	OD_SHOW_SERVERS,
 	OD_SHOW_SERVER_PREP_STMTS,
@@ -2666,6 +2796,7 @@ static od_show_target_id_t od_console_show_target_lookup(const char *name)
 		{ "help", OD_SHOW_HELP },
 		{ "pools", OD_SHOW_POOLS },
 		{ "pools_extended", OD_SHOW_POOLS_EXTENDED },
+		{ "time_quantiles", OD_SHOW_TIME_QUANTILES },
 		{ "databases", OD_SHOW_DATABASES },
 		{ "servers", OD_SHOW_SERVERS },
 		{ "server_prep_stmts", OD_SHOW_SERVER_PREP_STMTS },
@@ -2715,6 +2846,8 @@ static inline int od_console_show(od_client_t *client,
 		return od_console_show_pools(client, tts, false);
 	case OD_SHOW_POOLS_EXTENDED:
 		return od_console_show_pools(client, tts, true);
+	case OD_SHOW_TIME_QUANTILES:
+		return od_console_show_time_quantiles(client, tts);
 	case OD_SHOW_DATABASES:
 		return od_console_show_databases(client, tts);
 	case OD_SHOW_SERVERS:
@@ -2897,6 +3030,13 @@ static inline od_retcode_t od_console_drop_server(od_route_t *route,
 {
 	od_route_lock(route);
 
+	const char *storage = argv[0];
+	if (storage != NULL &&
+	    strcmp(route->rule->storage->name, storage) != 0) {
+		od_route_unlock(route);
+		return OK_RESPONSE;
+	}
+
 	od_route_server_pool_foreach_locked(route, OD_SERVER_ACTIVE,
 					    od_console_drop_server_cb, argv);
 
@@ -2908,14 +3048,11 @@ static inline od_retcode_t od_console_drop_server(od_route_t *route,
 }
 
 static inline od_retcode_t od_console_drop_servers(od_client_t *client,
-						   machine_msg_t *stream)
+						   const char *storage)
 {
-	(void)client;
-	od_assert(stream);
-
 	od_router_t *router = client->global->router;
 
-	void *argv[] = { stream };
+	void *argv[] = { (void *)storage };
 	od_router_foreach(router, od_console_drop_server, argv);
 	return OK_RESPONSE;
 }
@@ -2962,7 +3099,8 @@ od_console_alter_system_done(od_client_t *client, machine_msg_t *stream,
 		od_error(&instance->logger, client, NULL,
 			 "alter system %s failed: %s", desc, err);
 		od_frontend_errorf(client, stream, KIWI_IO_ERROR,
-				   "could not update autoconf file: %s", err);
+				   "could not update autoconf file (%s): %s",
+				   key != NULL ? key : "RESET ALL", err);
 		return 0;
 	}
 
@@ -3161,7 +3299,7 @@ int od_console_query(od_client_t *client, od_tuple_table_slot_t *tts,
 		od_console_drop_stmt_t *n = (od_console_drop_stmt_t *)ast;
 		switch (n->target) {
 		case OD_CONSOLE_DROP_SERVERS:
-			rc = od_console_drop_servers(client, stream);
+			rc = od_console_drop_servers(client, n->storage);
 			break;
 		default:
 			goto bad_query;

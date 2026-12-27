@@ -176,7 +176,7 @@ static int64_t machine_create_impl(int64_t forced_id, char *name,
 
 	mm_scheduler_init(&machine->scheduler);
 	int rc;
-	rc = mm_loop_init(&machine->loop);
+	rc = mm_loop_init(&machine->loop, machinarium.config.poll_if);
 	if (rc < 0) {
 		mm_scheduler_free(&machine->scheduler);
 		mm_free(machine);
@@ -283,26 +283,9 @@ int machine_wait_nb(uint64_t machine_id)
 	return rc;
 }
 
-MACHINE_API int machine_stop(uint64_t machine_id)
-{
-	mm_machine_t *machine;
-	machine = mm_machinemgr_delete_by_id(&machinarium.machine_mgr,
-					     machine_id);
-	if (machine == NULL) {
-		return -1;
-	}
-	atomic_store(&machine->online, 0);
-	return 0;
-}
-
 MACHINE_API int machine_active(void)
 {
 	return atomic_load(&mm_self->online);
-}
-
-MACHINE_API uint64_t machine_self(void)
-{
-	return mm_self->id;
 }
 
 MACHINE_API void **machine_thread_private(void)
@@ -451,9 +434,15 @@ MACHINE_API int machine_cancelled(void)
 	return coroutine->cancel > 0;
 }
 
-MACHINE_API int machine_timedout(void)
+MACHINE_API int machine_timedout(mm_io_t *io)
 {
-	return mm_errno_get() == ETIMEDOUT;
+	/*
+	 * An expired wait deadline on a live connection. The kernel
+	 * SO_ERROR may be latched on the io by the error callback, or
+	 * consumed by a read attempt that then drops the connected
+	 * flag - neither case is a deadline expiry.
+	 */
+	return mm_errno_get() == ETIMEDOUT && io->error == 0 && io->connected;
 }
 
 MACHINE_API int machine_errno(void)

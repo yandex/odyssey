@@ -3,7 +3,7 @@ on:
   push:
     branches: [ master, 'REL_*' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'REL_*' ]
     paths:
       - ".github/actions/test-logs/**"
       - ".github/workflows/async-notification.yml"

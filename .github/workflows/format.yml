@@ -5,7 +5,7 @@ on:
     paths-ignore:
       - "sources/machinarium/gdb/**"
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'REL_*' ]
     paths-ignore:
       - "sources/machinarium/gdb/**"
 concurrency:

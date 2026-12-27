@@ -79,6 +79,22 @@ static ssize_t refill_wait(mm_io_t *io)
 	}
 }
 
+static void send_ack(mm_io_t *io, char ack)
+{
+	machine_msg_t *msg = machine_msg_create(0);
+	test(msg != NULL);
+	test(machine_msg_write(msg, &ack, 1) == 0);
+	test(mm_io_write_msg(io, msg, UINT32_MAX) == 0);
+}
+
+static void recv_ack(mm_io_t *io)
+{
+	machine_msg_t *ack = mm_io_read_msg(io, 1, UINT32_MAX);
+	test(ack != NULL);
+	test(machine_msg_size(ack) == 1);
+	machine_msg_free(ack);
+}
+
 static void server(void *arg)
 {
 	(void)arg;
@@ -106,23 +122,23 @@ static void server(void *arg)
 
 	/* no data yet - the read times out */
 	machine_msg_t *msg;
-	msg = machine_read(client, 300, 100);
+	msg = mm_io_read_msg(client, 300, 100);
 	test(msg == NULL);
 
 	/* a small read pulls the whole write into the readahead,
 	 * the excess is served by the following reads */
-	msg = machine_read(client, 100, UINT32_MAX);
+	msg = mm_io_read_msg(client, 100, UINT32_MAX);
 	test(msg != NULL);
 	check_at(msg, 100, 0, 1);
 	test(mm_io_read_pending(client) == 200);
 	test(mm_io_read_pending(client) != 0);
 
-	msg = machine_read(client, 100, UINT32_MAX);
+	msg = mm_io_read_msg(client, 100, UINT32_MAX);
 	test(msg != NULL);
 	check_at(msg, 100, 100, 1);
 	test(mm_io_read_pending(client) == 100);
 
-	msg = machine_read(client, 100, UINT32_MAX);
+	msg = mm_io_read_msg(client, 100, UINT32_MAX);
 	test(msg != NULL);
 	check_at(msg, 100, 200, 1);
 	test(mm_io_read_pending(client) == 0);
@@ -136,7 +152,7 @@ static void server(void *arg)
 		if (done + chunk > (size_t)total) {
 			chunk = (size_t)total - done;
 		}
-		msg = machine_read(client, chunk, UINT32_MAX);
+		msg = mm_io_read_msg(client, chunk, UINT32_MAX);
 		test(msg != NULL);
 		check_at(msg, chunk, done, 2);
 		done += chunk;
@@ -144,14 +160,14 @@ static void server(void *arg)
 	test(mm_io_read_pending(client) == 0);
 
 	/* large read: the block-aligned part bypasses the buffer */
-	msg = machine_read(client, 64 * 1024 + 500, UINT32_MAX);
+	msg = mm_io_read_msg(client, 64 * 1024 + 500, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 64 * 1024 + 500, 3);
 	test(mm_io_read_pending(client) == 0);
 
 	/* the layer cannot be disabled while the readahead holds
 	 * unread data */
-	msg = machine_read(client, 100, UINT32_MAX);
+	msg = mm_io_read_msg(client, 100, UINT32_MAX);
 	test(msg != NULL);
 	check_at(msg, 100, 0, 4);
 	test(mm_io_read_pending(client) == 200);
@@ -160,7 +176,7 @@ static void server(void *arg)
 	test(rc == -1);
 	test(machine_errno() == EINPROGRESS);
 
-	msg = machine_read(client, 200, UINT32_MAX);
+	msg = mm_io_read_msg(client, 200, UINT32_MAX);
 	test(msg != NULL);
 	check_at(msg, 200, 100, 4);
 	test(mm_io_read_pending(client) == 0);
@@ -265,7 +281,7 @@ static void server(void *arg)
 	char ack_b = 'B';
 	rc = machine_msg_write(msg, &ack_b, 1);
 	test(rc == 0);
-	rc = machine_write(client, msg, UINT32_MAX);
+	rc = mm_io_write_msg(client, msg, UINT32_MAX);
 	test(rc == 0);
 
 	/*
@@ -320,14 +336,70 @@ static void server(void *arg)
 	vec = mm_io_buf_peek(client);
 	test(vec.iov_len == 0);
 
-	/* ack so that the client can drain and close cleanly */
-	msg = machine_msg_create(0);
-	test(msg != NULL);
-	char ack = 'A';
-	rc = machine_msg_write(msg, &ack, 1);
-	test(rc == 0);
-	rc = machine_write(client, msg, UINT32_MAX);
-	test(rc == 0);
+	/* ack so that the client can proceed to the next sections */
+	send_ack(client, 'A');
+
+	/*
+	 * refill on a drained area restarts from the base even when
+	 * its positions sit at the end
+	 */
+	n = refill_wait(client);
+	test(n == 32);
+	vec = mm_io_buf_peek(client);
+	test(vec.iov_len == 32);
+	check_vec(vec, 0, 7);
+	mm_io_buf_peek_commit(client, 32);
+
+	send_ack(client, 'C');
+
+	n = refill_wait(client);
+	test(n == 32);
+	vec = mm_io_buf_peek(client);
+	test(vec.iov_len == 32);
+	check_vec(vec, 32, 7);
+	mm_io_buf_peek_commit(client, 32);
+
+	/*
+	 * refill into a full area reports ENOBUFS; the space freed
+	 * by peek_commit makes the next refill read the rest of the
+	 * chunk
+	 */
+	send_ack(client, 'D');
+
+	n = refill_wait(client);
+	test(n == 64);
+	vec = mm_io_buf_peek(client);
+	test(vec.iov_len == 64);
+	check_vec(vec, 0, 8);
+
+	n = mm_io_buf_try_refill(client);
+	test(n == -1);
+	test(machine_errno() == ENOBUFS);
+
+	mm_io_buf_peek_commit(client, 64);
+	n = refill_wait(client);
+	test(n == 64);
+	vec = mm_io_buf_peek(client);
+	test(vec.iov_len == 64);
+	check_vec(vec, 64, 8);
+	mm_io_buf_peek_commit(client, 64);
+
+	got = 0;
+	while (got < 172) {
+		n = refill_wait(client);
+		test(n > 0);
+		vec = mm_io_buf_peek(client);
+		test(vec.iov_len == (size_t)n);
+		check_vec(vec, 128 + got, 8);
+		mm_io_buf_peek_commit(client, vec.iov_len);
+		got += vec.iov_len;
+	}
+	test(got == 172);
+	vec = mm_io_buf_peek(client);
+	test(vec.iov_len == 0);
+
+	/* final ack: the client closes, the refill reports eof */
+	send_ack(client, 'A');
 
 	/*
 	 * eof: the peer closes, the refill reports it by returning 0
@@ -377,7 +449,7 @@ static void client(void *arg)
 
 	char buf[300];
 	fill(buf, sizeof(buf), 1);
-	rc = machine_write_raw(client, buf, sizeof(buf), NULL);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
 	test(rc == (ssize_t)sizeof(buf));
 
 	/* give the server time to consume the phase */
@@ -392,7 +464,7 @@ static void client(void *arg)
 		if (off + chunk > 40 * 1024) {
 			chunk = 40 * 1024 - off;
 		}
-		rc = machine_write_raw(client, small + off, chunk, NULL);
+		rc = mm_io_write(client, small + off, chunk, NULL);
 		test(rc > 0);
 		off += (size_t)rc;
 	}
@@ -405,8 +477,8 @@ static void client(void *arg)
 	fill(big, 64 * 1024 + 500, 3);
 	off = 0;
 	while (off < 64 * 1024 + 500) {
-		rc = machine_write_raw(client, big + off, 64 * 1024 + 500 - off,
-				       NULL);
+		rc = mm_io_write(client, big + off, 64 * 1024 + 500 - off,
+				 NULL);
 		test(rc > 0);
 		off += (size_t)rc;
 	}
@@ -414,7 +486,7 @@ static void client(void *arg)
 	machine_sleep(300);
 
 	fill(buf, sizeof(buf), 4);
-	rc = machine_write_raw(client, buf, sizeof(buf), NULL);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
 	test(rc == (ssize_t)sizeof(buf));
 
 	/*
@@ -424,30 +496,43 @@ static void client(void *arg)
 	 */
 	machine_sleep(300);
 	fill(buf, sizeof(buf), 5);
-	rc = machine_write_raw(client, buf, sizeof(buf), NULL);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
 	test(rc == (ssize_t)sizeof(buf));
 
-	machine_msg_t *ack;
-	ack = machine_read(client, 1, UINT32_MAX);
-	test(ack != NULL);
-	test(machine_msg_size(ack) == 1);
-	machine_msg_free(ack);
+	recv_ack(client);
 
 	machine_sleep(300);
 	char extra[400];
 	fill_at(extra, sizeof(extra), 0, 6);
-	rc = machine_write_raw(client, extra, sizeof(extra), NULL);
+	rc = mm_io_write(client, extra, sizeof(extra), NULL);
 	test(rc == (ssize_t)sizeof(extra));
 
 	/*
-	 * wait for the server ack, then close: the server checks its
-	 * eof handling on the refill after the peer is gone
+	 * the server acks each phase before the next is sent, so its
+	 * walk through the peeked view is deterministic; the final
+	 * ack releases the close, the server checks its eof handling
+	 * on the refill after the peer is gone
 	 */
-	machine_msg_t *msg;
-	msg = machine_read(client, 1, UINT32_MAX);
-	test(msg != NULL);
-	test(machine_msg_size(msg) == 1);
-	machine_msg_free(msg);
+	recv_ack(client);
+
+	char chunk[32];
+	fill_at(chunk, sizeof(chunk), 0, 7);
+	rc = mm_io_write(client, chunk, sizeof(chunk), NULL);
+	test(rc == (ssize_t)sizeof(chunk));
+
+	recv_ack(client);
+
+	fill_at(chunk, sizeof(chunk), 32, 7);
+	rc = mm_io_write(client, chunk, sizeof(chunk), NULL);
+	test(rc == (ssize_t)sizeof(chunk));
+
+	recv_ack(client);
+
+	fill(buf, sizeof(buf), 8);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
+	test(rc == (ssize_t)sizeof(buf));
+
+	recv_ack(client);
 
 	rc = mm_io_close(client);
 	test(rc == 0);

@@ -1306,6 +1306,9 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 				status =
 					plan_error_tx_describe(xp, client, msg);
 				break;
+			case KIWI_FE_CLOSE:
+				status = plan_close(relay, xp, m);
+				break;
 			default:
 				status = xplan_append_fwd_no_delta(xp, msg,
 								   NULL);
@@ -1759,6 +1762,221 @@ static od_frontend_status_t run_deferred_begin(od_xplan_entry_t *ps,
 	return failed ? OD_SKIP : OD_OK;
 }
 
+static void process_discard(od_client_t *client, od_server_t *server)
+{
+	od_route_t *route = client->route;
+	od_instance_t *instance = client->global->instance;
+
+	if (!route->rule->pool->reserve_prepared_statement) {
+		return;
+	}
+
+	if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_DISCARD_ALL)) {
+		od_debug(&instance->logger, client, server,
+			 "DISCARD ALL detected, invalidate caches");
+
+		od_client_pstmts_clear(client);
+		od_client_portals_clear(client);
+		if (server != NULL) {
+			od_server_pstmts_clear(server);
+		}
+	}
+}
+
+static inline void process_unlisten(od_client_t *client, od_server_t *server)
+{
+	od_route_t *route = client->route;
+	od_instance_t *instance = client->global->instance;
+
+	if (!route->rule->pool->pin_on_listen) {
+		return;
+	}
+
+	if (od_query_ctx_has(&client->query_ctx,
+			     OD_QUERY_CTX_IS_UNLISTEN_ALL) &&
+	    client->backend_pin_listen) {
+		od_debug(&instance->logger, client, server,
+			 "UNLISTEN ALL detected, unpin client");
+
+		client->backend_pin = 0;
+		client->backend_pin_listen = 0;
+	}
+}
+
+static od_frontend_status_t proxy_until_command_complete(od_client_t *client,
+							 od_server_t *server,
+							 uint32_t timeout_ms)
+{
+	int rc;
+	int done = 0;
+	machine_msg_t *msg = NULL;
+
+	while (!done) {
+		msg = od_read(&server->io, timeout_ms, OD_READ_BE);
+		if (msg == NULL) {
+			return OD_ESERVER_READ;
+		}
+
+		char *data = machine_msg_data(msg);
+		int size = machine_msg_size(msg);
+		kiwi_be_type_t type = *data;
+		od_instance_t *instance = client->global->instance;
+
+		if (instance->config.log_debug) {
+			if (type == KIWI_BE_COMMAND_COMPLETE) {
+				const char *command_tag =
+					data + sizeof(kiwi_header_t);
+				od_debug(&instance->logger, client, server,
+					 "%s - %s",
+					 kiwi_be_type_to_string(type),
+					 command_tag);
+			} else {
+				od_debug(&instance->logger, client, server,
+					 "%s", kiwi_be_type_to_string(type));
+			}
+		}
+
+		switch (type) {
+		case KIWI_BE_COMMAND_COMPLETE:
+			done = 1;
+			machine_msg_free(msg);
+			break;
+		case KIWI_BE_ERROR_RESPONSE:
+			/* Failed BEGIN has no CommandComplete; leave RFQ to the stream. */
+			od_backend_error(server, data, size);
+			rc = od_write(&client->io, msg);
+			return rc == 0 ? OD_OK : OD_ECLIENT_WRITE;
+		case KIWI_BE_PARAMETER_STATUS:
+			rc = od_backend_update_parameter(server, data, size, 0);
+			if (rc == -1) {
+				machine_msg_free(msg);
+				od_gerror(client, server,
+					  "can't update parameter");
+				return OD_ESERVER_READ;
+			}
+			/* fallthrough */
+		default:
+			rc = od_write(&client->io, msg);
+			if (rc != 0) {
+				return OD_ECLIENT_READ;
+			}
+			break;
+		}
+	}
+
+	return OD_OK;
+}
+
+static od_frontend_status_t
+od_write_query_to_server(od_client_t *client, od_server_t *server,
+			 machine_msg_t *msg, od_virtual_portal_t *portal,
+			 uint32_t timeout_ms)
+{
+	struct iovec *iov = portal->query_iov + OD_VIRTUAL_QUERY_IOV_PREFIX;
+	int iovcnt = (int)portal->query_iov_count;
+	int rewritten = od_portal_has_query(portal);
+	if (!rewritten) {
+		iov[0] = machine_msg_iovec(msg);
+		iovcnt = 1;
+	} else if (od_query_ctx_has(&client->query_ctx, OD_QUERY_CTX_IS_SET)) {
+		timeout_ms = UINT32_MAX;
+	}
+
+	kiwi_header_t header;
+	if (rewritten || client->pending_begin != NULL) {
+		size_t body_size = portal->query_body_size;
+		if (!rewritten) {
+			/* The combined Query replaces the original header. */
+			iov[0].iov_base = kiwi_header_data(iov[0].iov_base);
+			iov[0].iov_len -= sizeof(header);
+			body_size = iov[0].iov_len;
+		}
+
+		if (client->pending_begin != NULL) {
+			/* End trailing line comments before separating statements. */
+			static char separator[] = "\n;";
+			iov -= 2;
+			iov[0].iov_base = client->pending_begin;
+			iov[0].iov_len = strlen(client->pending_begin);
+			iov[1].iov_base = separator;
+			iov[1].iov_len = sizeof(separator) - 1;
+			body_size += iov[0].iov_len + iov[1].iov_len;
+			iovcnt += 2;
+		}
+
+		if (body_size > UINT32_MAX - sizeof(header)) {
+			return OD_ECLIENT_PROTOCOL_ERROR;
+		}
+		header.type = KIWI_FE_QUERY;
+		kiwi_header_set_size(&header, sizeof(header) + body_size);
+		--iov;
+		iov[0].iov_base = &header;
+		iov[0].iov_len = sizeof(header);
+		iovcnt++;
+	}
+
+	int rc = od_io_writev(&server->io, iov, iovcnt, timeout_ms, 0,
+			      OD_WAIT_QUERY_SERVER_WRITE);
+	if (rc != 0) {
+		return OD_ESERVER_WRITE;
+	}
+	od_server_sync_request(server, 1);
+	return OD_OK;
+}
+
+od_frontend_status_t run_query_no_plan(machine_msg_t *msg,
+				       od_virtual_portal_t *portal,
+				       od_client_t *client, od_server_t *server,
+				       od_frontend_status_t status,
+				       uint32_t timeout_ms)
+{
+	if (status == OD_SKIP) {
+		if (!od_portal_has_query(portal)) {
+			return od_virtual_portal_write_reply(client, portal);
+		}
+	} else if (status != OD_OK) {
+		return status;
+	}
+	if (server == NULL) {
+		return OD_ATTACH;
+	}
+
+	status = od_write_query_to_server(client, server, msg, portal,
+					  timeout_ms);
+	if (status != OD_OK) {
+		return status;
+	}
+
+	od_stat_query_start(&server->stats_state);
+	uint64_t errors_before = server->error_responses;
+	if (client->pending_begin != NULL) {
+		/* BEGIN was acknowledged virtually; consume its real completion. */
+		status = proxy_until_command_complete(client, server,
+						      timeout_ms);
+		if (status != OD_OK) {
+			return status;
+		}
+		od_client_pending_begin_clear(client);
+	}
+
+	status = od_stream_server_until_rfq(server, timeout_ms,
+					    OD_WAIT_STREAM_SERVER_READ);
+	if (status == OD_COPY_IN_RECEIVED) {
+		machine_msg_t *add =
+			od_relay_get_copy_additional(&client->relay);
+		od_assert(add == NULL);
+		status = od_stream_copy_to_server(client, server, add,
+						  timeout_ms);
+	}
+
+	if (status == OD_OK && server->error_responses == errors_before) {
+		/* Failed DISCARD ALL or UNLISTEN * must preserve client state. */
+		process_discard(client, server);
+		process_unlisten(client, server);
+	}
+	return status;
+}
+
 static od_frontend_status_t run_parse(od_xplan_entry_t *ps, od_client_t *client,
 				      od_server_t *server, uint32_t timeout_ms)
 {
@@ -1953,9 +2171,8 @@ send_buf_and_run_plan(od_xplan_t *xp, od_relay_t *relay, struct iovec *iovecs,
 	if (first->type == OD_XPLAN_DEFERRED_BEGIN) {
 		/* A rejected BEGIN must not let the batch run outside a transaction. */
 		od_assert(niovecs > 1);
-		od_wait_event_start(OD_WAIT_QUERY_SERVER_WRITE);
-		int rc = od_io_writev(&server->io, iovecs, 1, timeout_ms, 0);
-		od_wait_event_end(OD_WAIT_QUERY_SERVER_WRITE);
+		int rc = od_io_writev(&server->io, iovecs, 1, timeout_ms, 0,
+				      OD_WAIT_QUERY_SERVER_WRITE);
 		if (rc == -1) {
 			return OD_ESERVER_WRITE;
 		}
@@ -1975,9 +2192,8 @@ send_buf_and_run_plan(od_xplan_t *xp, od_relay_t *relay, struct iovec *iovecs,
 		}
 	}
 
-	od_wait_event_start(OD_WAIT_QUERY_SERVER_WRITE);
-	int rc = od_io_writev(&server->io, iovecs, niovecs, timeout_ms, 0);
-	od_wait_event_end(OD_WAIT_QUERY_SERVER_WRITE);
+	int rc = od_io_writev(&server->io, iovecs, niovecs, timeout_ms, 0,
+			      OD_WAIT_QUERY_SERVER_WRITE);
 	if (rc == -1) {
 		return OD_ESERVER_WRITE;
 	}

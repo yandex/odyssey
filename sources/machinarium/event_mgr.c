@@ -170,7 +170,17 @@ int mm_eventmgr_signal(mm_event_t *event)
 
 	mm_sleeplock_lock(&mgr->lock);
 
-	if (event->state == MM_EVENT_NONE || event->state == MM_EVENT_ACTIVE) {
+	/*
+	 * NONE: the event is not registered, nothing to signal.
+	 * ACTIVE: the waiter is already runnable on this machine.
+	 * READY: the event is already queued for dispatch on the event
+	 *        loop of the waiter machine, and the wakeup write was
+	 *        initiated by the first signaler. This happens when
+	 *        several wait lists shared by one waiter are signalled
+	 *        concurrently, e.g. by mm_wait_list_waitv() or mm_wait_list_select2().
+	 */
+	if (event->state == MM_EVENT_NONE || event->state == MM_EVENT_ACTIVE ||
+	    event->state == MM_EVENT_READY) {
 		mm_sleeplock_unlock(&mgr->lock);
 		return 0;
 	}

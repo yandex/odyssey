@@ -75,16 +75,20 @@ static void test_verify_error(void *arg)
 		if (errors[i] == X509_V_OK) {
 			test(rc == 0);
 			test(client->tls_error == 0);
+			test(mm_io_verify(client, "wrong.example.com") == -1);
+			test(client->tls_error == 1);
+			const char *error = mm_io_error(client);
+			test(strstr(error, "bad common name:") != NULL);
+			test(strstr(error, "unexpected EOF") == NULL);
 		} else {
 			test(rc == -1);
 			test(client->tls_error == 1);
 			const char *error = mm_io_error(client);
-			test(strstr(error, X509_verify_cert_error_string(
-						   errors[i])) != NULL);
-			char code[64];
-			snprintf(code, sizeof(code),
-				 "SSL_get_verify_result(): %d", errors[i]);
-			test(strstr(error, code) != NULL);
+			char expected[128];
+			snprintf(expected, sizeof(expected),
+				 "SSL_get_verify_result(): %d (%s)", errors[i],
+				 X509_verify_cert_error_string(errors[i]));
+			test(strcmp(error, expected) == 0);
 		}
 		test(machine_join(id) == 0);
 		test(mm_io_close(client) == 0);

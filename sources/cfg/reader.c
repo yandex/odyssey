@@ -95,6 +95,7 @@ static void od_cfg_global_merge(od_cfg_global_t *dst, od_cfg_global_t *src)
 	MERGE_BOOL(dst, src, disable_nolinger);
 	MERGE_BOOL(dst, src, log_general_stats_prom);
 	MERGE_BOOL(dst, src, log_route_stats_prom);
+	MERGE_BOOL(dst, src, replication_proxy);
 	MERGE_BOOL(dst, src, replication_proxy_phys);
 	MERGE_BOOL(dst, src, replication_proxy_logic);
 	MERGE_BOOL(dst, src, ignore_cancel);
@@ -104,6 +105,7 @@ static void od_cfg_global_merge(od_cfg_global_t *dst, od_cfg_global_t *src)
 	MERGE_STR(dst, src, unix_socket_mode);
 	MERGE_STR(dst, src, locks_dir);
 	MERGE_STR(dst, src, external_auth_socket_path);
+	MERGE_STR(dst, src, io_method);
 	MERGE_STR(dst, src, availability_zone);
 	MERGE_STR(dst, src, log_file);
 	MERGE_STR(dst, src, log_format);
@@ -121,6 +123,7 @@ static void od_cfg_global_merge(od_cfg_global_t *dst, od_cfg_global_t *src)
 	MERGE_INT(dst, src, client_max_routing);
 	MERGE_INT(dst, src, accept_rate_limit);
 	MERGE_U64(dst, src, server_login_retry_ms);
+	MERGE_INT(dst, src, io_uring_queue_depth);
 	MERGE_INT(dst, src, readahead);
 	MERGE_INT(dst, src, writebuf);
 	MERGE_U64(dst, src, keepalive_ms);

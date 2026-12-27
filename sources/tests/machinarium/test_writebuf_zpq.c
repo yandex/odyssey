@@ -75,20 +75,20 @@ static void server(void *arg)
 
 	/* small writes must be buffered until an explicit flush */
 	machine_msg_t *msg;
-	msg = machine_read(client, 300, 100);
+	msg = mm_io_read_msg(client, 300, 100);
 	test(msg == NULL);
 
-	msg = machine_read(client, 300, UINT32_MAX);
+	msg = mm_io_read_msg(client, 300, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 300, 1);
 
 	/* large write: block-aligned part bypasses the buf layer */
-	msg = machine_read(client, 64 * 1024 + 500, UINT32_MAX);
+	msg = mm_io_read_msg(client, 64 * 1024 + 500, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 64 * 1024 + 500, 2);
 
 	/* writev passthrough */
-	msg = machine_read(client, 32 * 1024, UINT32_MAX);
+	msg = mm_io_read_msg(client, 32 * 1024, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 32 * 1024, 4);
 
@@ -98,7 +98,7 @@ static void server(void *arg)
 	char ack = 'A';
 	rc = machine_msg_write(msg, &ack, 1);
 	test(rc == 0);
-	rc = machine_write(client, msg, UINT32_MAX);
+	rc = mm_io_write_msg(client, msg, UINT32_MAX);
 	test(rc == 0);
 
 	rc = mm_io_close(client);
@@ -134,11 +134,11 @@ static void client(void *arg)
 
 	char buf[300];
 	fill(buf, sizeof(buf), 1);
-	rc = machine_write_raw(client, buf, 100, NULL);
+	rc = mm_io_write(client, buf, 100, NULL);
 	test(rc == 100);
-	rc = machine_write_raw(client, buf + 100, 100, NULL);
+	rc = mm_io_write(client, buf + 100, 100, NULL);
 	test(rc == 100);
-	rc = machine_write_raw(client, buf + 200, 100, NULL);
+	rc = mm_io_write(client, buf + 200, 100, NULL);
 	test(rc == 100);
 
 	/* give the server time to hit the timed read above */
@@ -150,8 +150,8 @@ static void client(void *arg)
 	fill(big, 64 * 1024 + 500, 2);
 	size_t off = 0;
 	while (off < 64 * 1024 + 500) {
-		rc = machine_write_raw(client, big + off, 64 * 1024 + 500 - off,
-				       NULL);
+		rc = mm_io_write(client, big + off, 64 * 1024 + 500 - off,
+				 NULL);
 		test(rc > 0);
 		off += (size_t)rc;
 	}
@@ -170,7 +170,7 @@ static void client(void *arg)
 	iov[0].iov_len = 16 * 1024;
 	iov[1].iov_base = part1;
 	iov[1].iov_len = 16 * 1024;
-	rc = machine_writev_raw(client, iov, 2, NULL);
+	rc = mm_io_writev(client, iov, 2, NULL);
 	test(rc == (ssize_t)(32 * 1024));
 	test_flush(client);
 	free(part0);
@@ -178,12 +178,12 @@ static void client(void *arg)
 
 	/* wait for the server ack, then eof */
 	machine_msg_t *msg;
-	msg = machine_read(client, 1, UINT32_MAX);
+	msg = mm_io_read_msg(client, 1, UINT32_MAX);
 	test(msg != NULL);
 	test(machine_msg_size(msg) == 1);
 	machine_msg_free(msg);
 
-	msg = machine_read(client, 1, UINT32_MAX);
+	msg = mm_io_read_msg(client, 1, UINT32_MAX);
 	test(msg == NULL);
 
 	rc = mm_io_close(client);

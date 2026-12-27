@@ -22,3 +22,9 @@ show work_mem;
  765MB
 (1 row)
 
+show transaction_timeout;
+ transaction_timeout 
+---------------------
+ 1337ms
+(1 row)
+

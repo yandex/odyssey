@@ -10,6 +10,7 @@ on:
   pull_request:
     branches:
       - master
+      - 'REL_*'
     paths-ignore:
       - "sources/machinarium/gdb/**"
 

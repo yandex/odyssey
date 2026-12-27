@@ -70,7 +70,7 @@ typedef enum {
 typedef struct {
 	od_console_node_tag_t type;
 	od_console_drop_target_t target;
-	char *path;
+	char *storage;
 } od_console_drop_stmt_t;
 
 typedef struct {

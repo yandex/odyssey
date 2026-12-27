@@ -131,6 +131,39 @@ static void test_format_string(void)
 	format_fail("availability_zone", "a\\", FORMAT_BUF_SIZE);
 }
 
+static void test_format_io_method(void)
+{
+	char expected[FORMAT_BUF_SIZE];
+
+	/* the default method name, as returned by od_config_field_value() */
+	snprintf(expected, sizeof(expected), "io_method \"%s\"",
+		 mm_io_method_name(MM_IO_METHOD_DEFAULT));
+	test(strcmp(format_ok("io_method",
+			      mm_io_method_name(MM_IO_METHOD_DEFAULT),
+			      FORMAT_BUF_SIZE),
+		    expected) == 0);
+#ifdef HAVE_IO_URING
+	snprintf(expected, sizeof(expected), "io_method \"%s\"",
+		 mm_io_method_name(MM_IO_METHOD_IO_URING));
+	test(strcmp(format_ok("io_method",
+			      mm_io_method_name(MM_IO_METHOD_IO_URING),
+			      FORMAT_BUF_SIZE),
+		    expected) == 0);
+#endif
+
+	/* the same name in another case still parses */
+	test(mm_io_method_parse("Epoll") != MM_IO_METHOD_UNDEF ||
+	     mm_io_method_parse("Kqueue") != MM_IO_METHOD_UNDEF);
+
+	/* NULL, empty and unknown names are rejected */
+	test(mm_io_method_parse(NULL) == MM_IO_METHOD_UNDEF);
+	test(mm_io_method_parse("") == MM_IO_METHOD_UNDEF);
+	test(mm_io_method_parse("bogus") == MM_IO_METHOD_UNDEF);
+
+	format_fail("io_method", "", FORMAT_BUF_SIZE);
+	format_fail("io_method", "bogus", FORMAT_BUF_SIZE);
+}
+
 static void test_format_buffer_bounds(void)
 {
 	/* "workers 4" is 9 chars + terminator */
@@ -209,6 +242,7 @@ void odyssey_test_config_field(void)
 	test_format_workers_auto();
 	test_format_bool();
 	test_format_string();
+	test_format_io_method();
 	test_format_buffer_bounds();
 	test_format_duration();
 }

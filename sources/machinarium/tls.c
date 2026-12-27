@@ -18,6 +18,7 @@
 #include <machinarium/mm.h>
 #include <machinarium/memory.h>
 #include <machinarium/io.h>
+#include <machinarium/bio.h>
 #include <machinarium/iov.h>
 #include <machinarium/machine.h>
 #include <machinarium/util.h>
@@ -27,7 +28,68 @@
 #include <unistd.h>
 #endif
 
+/* OpenSSL before 1.1 exposes BIO fields directly. */
 #if !USE_BORINGSSL && (OPENSSL_VERSION_NUMBER < 0x10100000L)
+#define BIO_get_data(bio) ((bio)->ptr)
+#define BIO_set_data(bio, data) ((bio)->ptr = (data))
+#define BIO_set_init(bio, value) ((bio)->init = (value))
+#endif
+
+static int mm_tls_bio_read(BIO *bio, char *buf, int size)
+{
+	mm_bio_t *transport = BIO_get_data(bio);
+	BIO_clear_retry_flags(bio);
+	if (size == 0) {
+		return 0;
+	}
+	int rc = mm_bio_read(transport, buf, size);
+	transport->io->tls_read_eof = rc == 0;
+	errno = rc < 0 ? mm_errno_get() : 0;
+	if (rc < 0 && machine_errno_retryable(errno)) {
+		BIO_set_retry_read(bio);
+	}
+	return rc;
+}
+
+static int mm_tls_bio_write(BIO *bio, const char *buf, int size)
+{
+	mm_bio_t *transport = BIO_get_data(bio);
+	BIO_clear_retry_flags(bio);
+	int rc = mm_bio_write(transport, buf, size, NULL);
+	errno = rc < 0 ? mm_errno_get() : 0;
+	if (rc < 0 && machine_errno_retryable(errno)) {
+		BIO_set_retry_write(bio);
+	}
+	return rc;
+}
+
+static long mm_tls_bio_ctrl(BIO *bio, int cmd, long num, void *ptr)
+{
+	(void)num;
+	(void)ptr;
+	switch (cmd) {
+	case BIO_CTRL_FLUSH:
+		/* The socket transport holds no buffered ciphertext. */
+		return 1;
+	case BIO_CTRL_EOF: {
+		mm_bio_t *transport = BIO_get_data(bio);
+		return transport->io->tls_read_eof;
+	}
+	default:
+		return 0;
+	}
+}
+
+#if !USE_BORINGSSL && (OPENSSL_VERSION_NUMBER < 0x10100000L)
+
+static BIO_METHOD mm_tls_bio_legacy = {
+	.type = BIO_TYPE_NONE,
+	.name = "Machinarium transport",
+	.bread = mm_tls_bio_read,
+	.bwrite = mm_tls_bio_write,
+	.ctrl = mm_tls_bio_ctrl,
+};
+static BIO_METHOD *mm_tls_bio_method = &mm_tls_bio_legacy;
 
 static pthread_mutex_t *mm_tls_locks = NULL;
 
@@ -73,9 +135,13 @@ static void mm_tls_lock_free(void)
 	OPENSSL_free(mm_tls_locks);
 }
 
+#else
+
+static BIO_METHOD *mm_tls_bio_method;
+
 #endif
 
-void mm_tls_engine_init(void)
+int mm_tls_engine_init(void)
 {
 #ifdef MM_MEM_PROF
 	CRYPTO_set_mem_functions(mm_malloc_crypto, mm_realloc_crypto,
@@ -85,7 +151,17 @@ void mm_tls_engine_init(void)
 	SSL_load_error_strings();
 #if !USE_BORINGSSL && (OPENSSL_VERSION_NUMBER < 0x10100000L)
 	mm_tls_lock_init();
+#else
+	mm_tls_bio_method =
+		BIO_meth_new(BIO_TYPE_NONE, "Machinarium transport");
+	if (!mm_tls_bio_method ||
+	    !BIO_meth_set_read(mm_tls_bio_method, mm_tls_bio_read) ||
+	    !BIO_meth_set_write(mm_tls_bio_method, mm_tls_bio_write) ||
+	    !BIO_meth_set_ctrl(mm_tls_bio_method, mm_tls_bio_ctrl)) {
+		return -1;
+	}
 #endif
+	return 0;
 }
 
 void mm_tls_engine_free(void)
@@ -93,6 +169,9 @@ void mm_tls_engine_free(void)
 #if !USE_BORINGSSL && (OPENSSL_VERSION_NUMBER < 0x10100000L)
 	mm_tls_lock_free();
 	ERR_remove_state(getpid());
+#else
+	BIO_meth_free(mm_tls_bio_method);
+	mm_tls_bio_method = NULL;
 #endif
 	/*
 	SSL_COMP_free_compression_methods();
@@ -158,7 +237,31 @@ static inline char *mm_tls_strerror(int error)
 	return "SSL_ERROR unknown";
 }
 
-static inline void mm_tls_error(mm_io_t *io, int ssl_rc, char *fmt, ...)
+static inline void mm_tls_error(mm_io_t *io, char *fmt, ...)
+{
+	unsigned int error_peek;
+	error_peek = ERR_get_error();
+
+	/* error message */
+	va_list args;
+	va_start(args, fmt);
+	int len = 0;
+	len = mm_vsnprintf(io->tls_error_msg, sizeof(io->tls_error_msg), fmt,
+			   args);
+	va_end(args);
+	if (error_peek > 0) {
+		len += mm_snprintf(io->tls_error_msg + len,
+				   sizeof(io->tls_error_msg) - len, ": %s",
+				   ERR_error_string(error_peek, NULL));
+	}
+	io->tls_error = 1;
+
+	if (errno == 0) {
+		errno = EIO;
+	}
+}
+
+static inline void mm_tls_io_error(mm_io_t *io, int ssl_rc, char *fmt, ...)
 {
 	/*
 	 * Use OpenSSL error description or strerror if needed
@@ -378,7 +481,7 @@ SSL_CTX *mm_tls_get_context(mm_io_t *io, int is_client)
 		rc = SSL_CTX_use_certificate_chain_file(ctx,
 							io->tls->cert_file);
 		if (!rc) {
-			mm_tls_error(io, 0,
+			mm_tls_error(io,
 				     "SSL_CTX_use_certificate_chain_file()");
 			goto error;
 		}
@@ -388,14 +491,14 @@ SSL_CTX *mm_tls_get_context(mm_io_t *io, int is_client)
 		rc = SSL_CTX_use_PrivateKey_file(ctx, io->tls->key_file,
 						 SSL_FILETYPE_PEM);
 		if (rc != 1) {
-			mm_tls_error(io, 0, "SSL_CTX_use_PrivateKey_file()");
+			mm_tls_error(io, "SSL_CTX_use_PrivateKey_file()");
 			goto error;
 		}
 	}
 	if (io->tls->cert_file && io->tls->key_file) {
 		rc = SSL_CTX_check_private_key(ctx);
 		if (rc != 1) {
-			mm_tls_error(io, 0, "SSL_CTX_check_private_key()");
+			mm_tls_error(io, "SSL_CTX_check_private_key()");
 			goto error;
 		}
 	}
@@ -405,7 +508,7 @@ SSL_CTX *mm_tls_get_context(mm_io_t *io, int is_client)
 		rc = SSL_CTX_load_verify_locations(ctx, io->tls->ca_file,
 						   io->tls->ca_path);
 		if (rc != 1) {
-			mm_tls_error(io, 0, "SSL_CTX_load_verify_locations()");
+			mm_tls_error(io, "SSL_CTX_load_verify_locations()");
 			goto error;
 		}
 	}
@@ -416,17 +519,17 @@ SSL_CTX *mm_tls_get_context(mm_io_t *io, int is_client)
 	const char cipher_list[] = "ALL:!aNULL:!eNULL";
 	rc = SSL_CTX_set_cipher_list(ctx, cipher_list);
 	if (rc != 1) {
-		mm_tls_error(io, 0, "SSL_CTX_set_cipher_list()");
+		mm_tls_error(io, "SSL_CTX_set_cipher_list()");
 		goto error;
 	}
 	if (!is_client) {
 		unsigned char sid[SSL_MAX_SSL_SESSION_ID_LENGTH];
 		if (!RAND_bytes(sid, sizeof(sid))) {
-			mm_tls_error(io, 0, "failed to generate session id");
+			mm_tls_error(io, "failed to generate session id");
 			goto error;
 		}
 		if (!SSL_CTX_set_session_id_context(ctx, sid, sizeof(sid))) {
-			mm_tls_error(io, 0, "failed to set session id context");
+			mm_tls_error(io, "failed to set session id context");
 			goto error;
 		}
 
@@ -497,7 +600,7 @@ static int mm_tls_prepare(mm_io_t *io, int is_client)
 
 	ssl = SSL_new(ctx);
 	if (ssl == NULL) {
-		mm_tls_error(io, 0, "SSL_new()");
+		mm_tls_error(io, "SSL_new()");
 		goto error;
 	}
 
@@ -505,22 +608,21 @@ static int mm_tls_prepare(mm_io_t *io, int is_client)
 	if (io->tls->server) {
 		rc = SSL_set_tlsext_host_name(ssl, io->tls->server);
 		if (rc != 1) {
-			mm_tls_error(io, 0, "SSL_set_tlsext_host_name()");
+			mm_tls_error(io, "SSL_set_tlsext_host_name()");
 			goto error;
 		}
 	}
 
-	/* set socket */
-	rc = SSL_set_rfd(ssl, io->fd);
-	if (rc == -1) {
-		mm_tls_error(io, 0, "SSL_set_rfd()");
+	/* SSL owns one shared BIO. It borrows the layer immediately below TLS;
+	 * the Machinarium IO retains ownership of the socket. */
+	BIO *bio = BIO_new(mm_tls_bio_method);
+	if (bio == NULL) {
+		mm_errno_set(ENOMEM);
 		goto error;
 	}
-	rc = SSL_set_wfd(ssl, io->fd);
-	if (rc == -1) {
-		mm_tls_error(io, 0, "SSL_set_wfd()");
-		goto error;
-	}
+	BIO_set_data(bio, io->bio_slots[MM_BIO_TLS].next);
+	BIO_set_init(bio, 1);
+	SSL_set_bio(ssl, bio, bio);
 
 	io->tls_ssl = ssl;
 	return 0;
@@ -608,44 +710,44 @@ int mm_tls_verify_common_name(mm_io_t *io, char *name)
 
 	cert = SSL_get_peer_certificate(io->tls_ssl);
 	if (cert == NULL) {
-		mm_tls_error(io, 0, "SSL_get_peer_certificate()");
+		mm_tls_error(io, "SSL_get_peer_certificate()");
 		return -1;
 	}
 	subject_name = X509_get_subject_name(cert);
 	if (subject_name == NULL) {
-		mm_tls_error(io, 0, "X509_get_subject_name()");
+		mm_tls_error(io, "X509_get_subject_name()");
 		goto error;
 	}
 	idx = X509_NAME_get_index_by_NID(subject_name, NID_commonName, -1);
 	if (idx < 0) {
-		mm_tls_error(io, 0, "X509_NAME_get_index_by_NID()");
+		mm_tls_error(io, "X509_NAME_get_index_by_NID()");
 		goto error;
 	}
 	entry = X509_NAME_get_entry(subject_name, idx);
 	if (entry == NULL) {
-		mm_tls_error(io, 0, "X509_NAME_get_entry()");
+		mm_tls_error(io, "X509_NAME_get_entry()");
 		goto error;
 	}
 	cn_asn1 = X509_NAME_ENTRY_get_data(entry);
 	if (cn_asn1 == NULL) {
-		mm_tls_error(io, 0, "X509_NAME_ENTRY_get_data()");
+		mm_tls_error(io, "X509_NAME_ENTRY_get_data()");
 		goto error;
 	}
 	common_name_len = ASN1_STRING_to_UTF8(&common_name, cn_asn1);
 	if (common_name_len < 0 || common_name == NULL) {
-		mm_tls_error(io, 0, "ASN1_STRING_to_UTF8()");
+		mm_tls_error(io, "ASN1_STRING_to_UTF8()");
 		goto error;
 	}
 	/* validate name */
 	if (common_name_len != (int)strlen((char *)common_name)) {
 		mm_tls_error(
-			io, 0,
+			io,
 			"NUL byte in Common Name field, probably a malicious "
 			"server certificate");
 		goto error;
 	}
 	if (mm_tls_verify_name((char *)common_name, name) == -1) {
-		mm_tls_error(io, 0, "bad common name: %s (expected %s)",
+		mm_tls_error(io, "bad common name: %s (expected %s)",
 			     common_name, name);
 		goto error;
 	}
@@ -676,7 +778,7 @@ int mm_tls_handshake(mm_io_t *io, uint32_t timeout)
 	while (1) {
 		if (io->accepted) {
 			rc = SSL_accept(io->tls_ssl);
-		} else if (io->connected) {
+		} else {
 			rc = SSL_connect(io->tls_ssl);
 		}
 
@@ -695,10 +797,10 @@ int mm_tls_handshake(mm_io_t *io, uint32_t timeout)
 			continue;
 		}
 
-		if (io->connected) {
-			mm_tls_error(io, rc, "SSL_connect()");
+		if (is_client) {
+			mm_tls_io_error(io, rc, "SSL_connect()");
 		} else {
-			mm_tls_error(io, rc, "SSL_accept()");
+			mm_tls_io_error(io, rc, "SSL_accept()");
 		}
 		return -1;
 	}
@@ -714,7 +816,7 @@ int mm_tls_handshake(mm_io_t *io, uint32_t timeout)
 		long verify_result = SSL_get_verify_result(io->tls_ssl);
 		if (verify_result != X509_V_OK) {
 			mm_tls_error(
-				io, 0, "SSL_get_verify_result(): %ld (%s)",
+				io, "SSL_get_verify_result(): %ld (%s)",
 				verify_result,
 				X509_verify_cert_error_string(verify_result));
 			return -1;
@@ -745,7 +847,7 @@ int mm_tls_shutdown(mm_io_t *io, uint32_t timeout)
 			}
 			continue;
 		}
-		mm_tls_error(io, rc, "SSL_shutdown()");
+		mm_tls_io_error(io, rc, "SSL_shutdown()");
 		return -1;
 	}
 }
@@ -773,7 +875,7 @@ int mm_tls_write(mm_io_t *io, const char *buf, int size)
 		return -1;
 	}
 
-	mm_tls_error(io, rc, "SSL_write()");
+	mm_tls_io_error(io, rc, "SSL_write()");
 	return -1;
 }
 
@@ -821,7 +923,7 @@ int mm_tls_writev(mm_io_t *io, const struct iovec *iov, int n)
 		return -1;
 	}
 
-	mm_tls_error(io, rc, "SSL_write()");
+	mm_tls_io_error(io, rc, "SSL_write()");
 	return -1;
 }
 
@@ -847,8 +949,7 @@ int mm_tls_get_cert_hash(mm_io_t *io,
 	 */
 	if (!OBJ_find_sigid_algs(X509_get_signature_nid(server_cert), &algo_nid,
 				 NULL)) {
-		mm_tls_error(io, -1,
-			     "OBJ_find_sigid_algs(X509_get_signature_nid)");
+		mm_tls_error(io, "OBJ_find_sigid_algs(X509_get_signature_nid)");
 		/*
 		elog(ERROR, "could not determine server certificate signature algorithm");*/
 		return -1;
@@ -868,7 +969,7 @@ int mm_tls_get_cert_hash(mm_io_t *io,
 	default:
 		algo_type = EVP_get_digestbynid(algo_nid);
 		if (algo_type == NULL) {
-			mm_tls_error(io, -1, "OBJ_nid2sn(algo_nid)");
+			mm_tls_error(io, "OBJ_nid2sn(algo_nid)");
 			/*
 				elog(ERROR, "could not find digest for NID %s",
 					 OBJ_nid2sn(algo_nid));
@@ -881,7 +982,7 @@ int mm_tls_get_cert_hash(mm_io_t *io,
 
 	/* generate and save the certificate hash */
 	if (!X509_digest(server_cert, algo_type, *cert_hash, len)) {
-		mm_tls_error(io, -1, "X509_digest()");
+		mm_tls_error(io, "X509_digest()");
 		/* 
 		elog(ERROR, "could not generate server certificate hash"); */
 		return -1;
@@ -920,6 +1021,6 @@ int mm_tls_read(mm_io_t *io, char *buf, int size)
 	if (error == SSL_ERROR_ZERO_RETURN) {
 		return 0;
 	}
-	mm_tls_error(io, rc, "SSL_read()");
+	mm_tls_io_error(io, rc, "SSL_read()");
 	return -1;
 }

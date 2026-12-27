@@ -71,7 +71,7 @@ static void server(void *arg)
 
 	/* first batch: flushed explicitly by the client */
 	machine_msg_t *msg;
-	msg = machine_read(client, 300, UINT32_MAX);
+	msg = mm_io_read_msg(client, 300, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 300, 1);
 
@@ -79,12 +79,12 @@ static void server(void *arg)
 	 * second batch: written into the buffer and sent by
 	 * mm_io_close() without an explicit flush
 	 */
-	msg = machine_read(client, 300, UINT32_MAX);
+	msg = mm_io_read_msg(client, 300, UINT32_MAX);
 	test(msg != NULL);
 	check(msg, 300, 2);
 
 	/* and then eof */
-	msg = machine_read(client, 300, UINT32_MAX);
+	msg = mm_io_read_msg(client, 300, UINT32_MAX);
 	test(msg == NULL);
 
 	rc = mm_io_close(client);
@@ -117,13 +117,13 @@ static void client(void *arg)
 
 	char buf[300];
 	fill(buf, sizeof(buf), 1);
-	rc = machine_write_raw(client, buf, sizeof(buf), NULL);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
 	test(rc == (ssize_t)sizeof(buf));
 	test_flush(client);
 
 	/* buffered but never flushed explicitly */
 	fill(buf, sizeof(buf), 2);
-	rc = machine_write_raw(client, buf, sizeof(buf), NULL);
+	rc = mm_io_write(client, buf, sizeof(buf), NULL);
 	test(rc == (ssize_t)sizeof(buf));
 	test(mm_io_write_pending(client) == 300);
 

@@ -13,6 +13,17 @@
 #include <assert.h>
 #include <stdint.h>
 
+#if defined(__linux__)
+#define MM_OS_LINUX 1
+#elif defined(__APPLE__)
+#define MM_OS_DARWIN 1
+#elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+	defined(__DragonFly__)
+#define MM_OS_BSD 1
+#else
+#error "machinarium: unsupported target OS"
+#endif
+
 /*
  * Index of the least significant set bit, undefined for zero input.
  */
