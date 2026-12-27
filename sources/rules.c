@@ -1386,6 +1386,14 @@ int od_rules_storage_compare(od_rule_storage_t *a, od_rule_storage_t *b)
 	return 1;
 }
 
+static bool str_equal(const char *a, const char *b)
+{
+	if (a == NULL || b == NULL) {
+		return a == b;
+	}
+	return strcmp(a, b) == 0;
+}
+
 int od_rules_rule_compare(od_rule_t *a, od_rule_t *b)
 {
 	/* db default */
@@ -1587,6 +1595,52 @@ int od_rules_rule_compare(od_rule_t *a, od_rule_t *b)
 
 	/* keepalive_usr_timeout */
 	if (a->keepalive_usr_timeout != b->keepalive_usr_timeout) {
+		return 0;
+	}
+
+	/* auth methods */
+	if (a->enable_password_passthrough != b->enable_password_passthrough ||
+	    a->enable_mdb_iamproxy_auth != b->enable_mdb_iamproxy_auth ||
+	    !str_equal(a->mdb_iamproxy_socket_path,
+		       b->mdb_iamproxy_socket_path) ||
+	    !str_equal(a->auth_module, b->auth_module)) {
+		return 0;
+	}
+
+#ifdef PAM_FOUND
+	if (!str_equal(a->auth_pam_service, b->auth_pam_service)) {
+		return 0;
+	}
+#endif
+
+#ifdef LDAP_FOUND
+	if (!str_equal(a->ldap_endpoint_name, b->ldap_endpoint_name) ||
+	    !str_equal(a->ldap_storage_credentials_attr,
+		       b->ldap_storage_credentials_attr)) {
+		return 0;
+	}
+#endif
+
+	/* logging */
+	if (a->log_debug != b->log_debug ||
+	    a->log_debug_sampling != b->log_debug_sampling ||
+	    a->log_debug_sampling_set != b->log_debug_sampling_set ||
+	    a->log_query != b->log_query ||
+	    a->log_query_sampling != b->log_query_sampling ||
+	    a->log_query_sampling_set != b->log_query_sampling_set) {
+		return 0;
+	}
+
+	if (a->application_name_add_host != b->application_name_add_host) {
+		return 0;
+	}
+
+	if (a->target_session_attrs != b->target_session_attrs) {
+		return 0;
+	}
+
+	if (a->server_drop_on_cached_plan_error !=
+	    b->server_drop_on_cached_plan_error) {
 		return 0;
 	}
 
