@@ -1,0 +1,55 @@
+name: CI benchmarks
+
+on:
+  push:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: [self-hosted, linux, odyssey-benchmark]
+    defaults:
+      run:
+        working-directory: benchmarks
+    env:
+      BENCH_CONFIG: ${{ vars.ODYSSEY_BENCH_CONFIG }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Build benchmark tools
+      run: sh build.sh
+    - name: Benchmark the commits in this push
+      id: benchmark
+      shell: bash
+      env:
+        BEFORE_SHA: ${{ github.event.before }}
+      run: |
+        revisions="$RUNNER_TEMP/odyssey-benchmark-revisions"
+        if git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+          git rev-list --first-parent --reverse "$BEFORE_SHA..$GITHUB_SHA" > "$revisions"
+        else
+          echo "::warning::Previous branch tip is unavailable. Benchmarking the pushed tip."
+          printf '%s\n' "$GITHUB_SHA" > "$revisions"
+        fi
+
+        status=0
+        while IFS= read -r commit; do
+          echo "::group::Benchmark $commit"
+          sh ci.sh "$commit" </dev/null || status=1
+          echo "::endgroup::"
+        done < "$revisions"
+        exit "$status"
+    - name: Upload benchmark group IDs
+      if: ${{ !cancelled() && (steps.benchmark.outcome == 'success' || steps.benchmark.outcome == 'failure') }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: benchmark-groups-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          results/ci/**/commit
+          results/ci/**/bench/groups
+          results/ci/**/bench/direct-pg-overhead.json

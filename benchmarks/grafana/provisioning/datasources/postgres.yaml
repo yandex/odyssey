@@ -1,0 +1,19 @@
+apiVersion: 1
+datasources:
+  - name: Benchmark results
+    uid: benchmark-results
+    type: postgres
+    access: proxy
+    url: $RESULTS_DB_ADDRESS
+    user: $RESULTS_DB_USER
+    isDefault: true
+    editable: false
+    jsonData:
+      database: $RESULTS_DB_NAME
+      sslmode: $RESULTS_DB_SSLMODE
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+      maxIdleConns: 2
+    secureJsonData:
+      password: $RESULTS_DB_PASSWORD

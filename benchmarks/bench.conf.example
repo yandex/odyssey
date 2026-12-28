@@ -1,0 +1,21 @@
+AGENTS=10.0.1.5:9000,10.0.1.16:9000
+ODYSSEY_HOST=10.0.1.33
+ODYSSEY_CONFIG=/home/rkhapov/odyssey/odyssey.conf
+STAND=main
+ODYSSEY_COMMIT=
+RESULTS_DATABASE_URL='postgres://benchmark@127.0.0.1:5432/benchmark?sslmode=disable'
+WORKLOAD_DATABASE_URL='postgres://benchmark@127.0.0.1:5432/benchmark?sslmode=disable'
+CLIENTS=4
+DURATION=60
+# PROGRESS=5
+THRESHOLD_PERCENT=10
+ODYSSEY_PORT=6432
+# Direct PostgreSQL endpoint used for the CI control series. It must be
+# reachable from every load generator.
+# POSTGRES_HOST=10.0.1.33
+# POSTGRES_PORT=5432
+# DIRECT_PG_BASELINE=1
+# DIRECT_PG_BASELINE_RUNS=3
+# BENCHMARK_RUNS=6
+WARMUP=30
+BASELINE_IDS=

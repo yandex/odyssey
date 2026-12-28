@@ -1,0 +1,1165 @@
+{
+  "uid": "odyssey-benchmarks",
+  "title": "Odyssey-benchmarks",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "timezone": "browser",
+  "refresh": "1m",
+  "time": {
+    "from": "now-45d",
+    "to": "now"
+  },
+  "tags": [
+    "odyssey",
+    "benchmarks"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "stand",
+        "label": "Стенд",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "benchmark-results"
+        },
+        "query": "SELECT DISTINCT stand_id AS __text, stand_id AS __value FROM benchmark_groups WHERE stand_id NOT LIKE '%-warmup' ORDER BY 1",
+        "definition": "SELECT DISTINCT stand_id AS __text, stand_id AS __value FROM benchmark_groups WHERE stand_id NOT LIKE '%-warmup' ORDER BY 1",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "main"
+          ],
+          "value": [
+            "main"
+          ]
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "TPS",
+      "type": "trend",
+      "datasource": {
+        "type": "postgres",
+        "uid": "benchmark-results"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH v(version, commit_hash) AS (VALUES\n  ('1.5.0', 'ba430956812e3d7051617e7c5fc477bf5ac53583'),\n  ('1.5.1', 'a2d276a033af57b30e64219ea4edda5f4b135a63'),\n  ('1.5.2', '2cca6bf26c1ba6d1bdce917f96a37bcb26408ffe'),\n  ('1.5.3', '7a8521b1b3046d5af66b028fc10c58e5ab7e1dd4'),\n  ('1.5.4', '7aafea9c6d17ef6983bcdd5e11227a6e75834c16'),\n  ('1.5.5', 'b01713077c33df2625e8dc80a97b87fe6f8e60ec')\n), points AS (\n  SELECT row_number() OVER (PARTITION BY g.commit_hash ORDER BY g.created_at) AS n, g.run_group_id, g.tps AS value,\n         concat_ws(' / ', v.version, left(g.commit_hash, 12)) AS metric\n  FROM benchmark_groups g\n  LEFT JOIN v USING (commit_hash)\n  WHERE $__timeFilter(g.created_at) AND g.stand_id IN (${stand:sqlstring}) AND g.endpoint = 'odyssey' AND g.valid\n)\nSELECT n AS \"Замер\", metric, value FROM points\nORDER BY 1, 2",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "axisLabel": "транзакций в секунду"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Замер\\metric"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Замер №"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": ""
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0.01,
+                      "to": 0.99,
+                      "result": {
+                        "text": " ",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 1.01,
+                      "to": 1.99,
+                      "result": {
+                        "text": " ",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 2.01,
+                      "to": 2.99,
+                      "result": {
+                        "text": " ",
+                        "index": 2
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 3.01,
+                      "to": 3.99,
+                      "result": {
+                        "text": " ",
+                        "index": 3
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 4.01,
+                      "to": 4.99,
+                      "result": {
+                        "text": " ",
+                        "index": 4
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 5.01,
+                      "to": 5.99,
+                      "result": {
+                        "text": " ",
+                        "index": 5
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 6.01,
+                      "to": 6.99,
+                      "result": {
+                        "text": " ",
+                        "index": 6
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 7.01,
+                      "to": 7.99,
+                      "result": {
+                        "text": " ",
+                        "index": 7
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 8.01,
+                      "to": 8.99,
+                      "result": {
+                        "text": " ",
+                        "index": 8
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 9.01,
+                      "to": 9.99,
+                      "result": {
+                        "text": " ",
+                        "index": 9
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 10.01,
+                      "to": 10.99,
+                      "result": {
+                        "text": " ",
+                        "index": 10
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 11.01,
+                      "to": 11.99,
+                      "result": {
+                        "text": " ",
+                        "index": 11
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 12.01,
+                      "to": 12.99,
+                      "result": {
+                        "text": " ",
+                        "index": 12
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 13.01,
+                      "to": 13.99,
+                      "result": {
+                        "text": " ",
+                        "index": 13
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 14.01,
+                      "to": 14.99,
+                      "result": {
+                        "text": " ",
+                        "index": 14
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 15.01,
+                      "to": 15.99,
+                      "result": {
+                        "text": " ",
+                        "index": 15
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 16.01,
+                      "to": 16.99,
+                      "result": {
+                        "text": " ",
+                        "index": 16
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 17.01,
+                      "to": 17.99,
+                      "result": {
+                        "text": " ",
+                        "index": 17
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 18.01,
+                      "to": 18.99,
+                      "result": {
+                        "text": " ",
+                        "index": 18
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 19.01,
+                      "to": 19.99,
+                      "result": {
+                        "text": " ",
+                        "index": 19
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "Замер\\metric",
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "min",
+            "max"
+          ]
+        }
+      },
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "metric",
+            "rowField": "Замер",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "Замер\\metric",
+                "destinationType": "number"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Средняя задержка",
+      "type": "trend",
+      "datasource": {
+        "type": "postgres",
+        "uid": "benchmark-results"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH v(version, commit_hash) AS (VALUES\n  ('1.5.0', 'ba430956812e3d7051617e7c5fc477bf5ac53583'),\n  ('1.5.1', 'a2d276a033af57b30e64219ea4edda5f4b135a63'),\n  ('1.5.2', '2cca6bf26c1ba6d1bdce917f96a37bcb26408ffe'),\n  ('1.5.3', '7a8521b1b3046d5af66b028fc10c58e5ab7e1dd4'),\n  ('1.5.4', '7aafea9c6d17ef6983bcdd5e11227a6e75834c16'),\n  ('1.5.5', 'b01713077c33df2625e8dc80a97b87fe6f8e60ec')\n), points AS (\n  SELECT row_number() OVER (PARTITION BY g.commit_hash ORDER BY g.created_at) AS n, g.run_group_id, g.latency_avg_ms AS value,\n         concat_ws(' / ', v.version, left(g.commit_hash, 12)) AS metric\n  FROM benchmark_groups g\n  LEFT JOIN v USING (commit_hash)\n  WHERE $__timeFilter(g.created_at) AND g.stand_id IN (${stand:sqlstring}) AND g.endpoint = 'odyssey' AND g.valid\n)\nSELECT n AS \"Замер\", metric, value FROM points\nORDER BY 1, 2",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "always",
+            "pointSize": 8,
+            "spanNulls": true,
+            "axisLabel": "мс"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Замер\\metric"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Замер №"
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": ""
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 0.01,
+                      "to": 0.99,
+                      "result": {
+                        "text": " ",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 1.01,
+                      "to": 1.99,
+                      "result": {
+                        "text": " ",
+                        "index": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 2.01,
+                      "to": 2.99,
+                      "result": {
+                        "text": " ",
+                        "index": 2
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 3.01,
+                      "to": 3.99,
+                      "result": {
+                        "text": " ",
+                        "index": 3
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 4.01,
+                      "to": 4.99,
+                      "result": {
+                        "text": " ",
+                        "index": 4
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 5.01,
+                      "to": 5.99,
+                      "result": {
+                        "text": " ",
+                        "index": 5
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 6.01,
+                      "to": 6.99,
+                      "result": {
+                        "text": " ",
+                        "index": 6
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 7.01,
+                      "to": 7.99,
+                      "result": {
+                        "text": " ",
+                        "index": 7
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 8.01,
+                      "to": 8.99,
+                      "result": {
+                        "text": " ",
+                        "index": 8
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 9.01,
+                      "to": 9.99,
+                      "result": {
+                        "text": " ",
+                        "index": 9
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 10.01,
+                      "to": 10.99,
+                      "result": {
+                        "text": " ",
+                        "index": 10
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 11.01,
+                      "to": 11.99,
+                      "result": {
+                        "text": " ",
+                        "index": 11
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 12.01,
+                      "to": 12.99,
+                      "result": {
+                        "text": " ",
+                        "index": 12
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 13.01,
+                      "to": 13.99,
+                      "result": {
+                        "text": " ",
+                        "index": 13
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 14.01,
+                      "to": 14.99,
+                      "result": {
+                        "text": " ",
+                        "index": 14
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 15.01,
+                      "to": 15.99,
+                      "result": {
+                        "text": " ",
+                        "index": 15
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 16.01,
+                      "to": 16.99,
+                      "result": {
+                        "text": " ",
+                        "index": 16
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 17.01,
+                      "to": 17.99,
+                      "result": {
+                        "text": " ",
+                        "index": 17
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 18.01,
+                      "to": 18.99,
+                      "result": {
+                        "text": " ",
+                        "index": 18
+                      }
+                    }
+                  },
+                  {
+                    "type": "range",
+                    "options": {
+                      "from": 19.01,
+                      "to": 19.99,
+                      "result": {
+                        "text": " ",
+                        "index": 19
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "Замер\\metric",
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "min",
+            "max"
+          ]
+        }
+      },
+      "transformations": [
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "metric",
+            "rowField": "Замер",
+            "valueField": "value",
+            "emptyValue": "null"
+          }
+        },
+        {
+          "id": "convertFieldType",
+          "options": {
+            "fields": {},
+            "conversions": [
+              {
+                "targetField": "Замер\\metric",
+                "destinationType": "number"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Сравнения TPS",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "benchmark-results"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH v(version, commit_hash) AS (VALUES\n  ('1.5.0', 'ba430956812e3d7051617e7c5fc477bf5ac53583'),\n  ('1.5.1', 'a2d276a033af57b30e64219ea4edda5f4b135a63'),\n  ('1.5.2', '2cca6bf26c1ba6d1bdce917f96a37bcb26408ffe'),\n  ('1.5.3', '7a8521b1b3046d5af66b028fc10c58e5ab7e1dd4'),\n  ('1.5.4', '7aafea9c6d17ef6983bcdd5e11227a6e75834c16'),\n  ('1.5.5', 'b01713077c33df2625e8dc80a97b87fe6f8e60ec')\n)\nSELECT c.created_at AS \"Время\", c.id AS \"ID сравнения\",\n coalesce((SELECT version FROM v WHERE commit_hash = c.report->'baseline'->0->>'commit'), left(c.report->'baseline'->0->>'commit', 12)) AS \"Baseline\",\n coalesce((SELECT version FROM v WHERE commit_hash = c.report->'candidate'->0->>'commit'), left(c.report->'candidate'->0->>'commit', 12)) AS \"Candidate\",\n CASE WHEN c.report->>'verdict' IN ('no_regression', 'regression') THEN (c.report->>'baseline_tps')::double precision END AS \"Baseline TPS\",\n CASE WHEN c.report->>'verdict' IN ('no_regression', 'regression') THEN (c.report->>'candidate_tps')::double precision END AS \"Candidate TPS\",\n CASE WHEN c.report->>'verdict' IN ('no_regression', 'regression') THEN (c.report->>'change_percent')::double precision END AS \"Изменение, %\",\n (c.report->>'threshold_percent')::double precision AS \"Порог, %\",\n c.report->'ed_pelt'->>'verdict' AS \"ED-PELT\",\n CASE WHEN c.report->'ed_pelt'->>'verdict' IN ('change_detected', 'regression')\n      THEN (c.report->'ed_pelt'->>'change_percent')::double precision END AS \"ED-PELT изменение, %\",\n (SELECT string_agg(concat(coalesce(v.version, left(i.commit, 12)), ', замер ', i.num), '; ' ORDER BY i.pos)\n  FROM (SELECT e.pos, e.item->>'commit' AS commit, row_number() OVER (PARTITION BY e.item->>'commit' ORDER BY e.pos) AS num\n        FROM jsonb_array_elements((c.report->'ed_pelt'->'history') || (c.report->'candidate')) WITH ORDINALITY e(item, pos)) i\n  LEFT JOIN v ON v.commit_hash = i.commit\n  WHERE c.report->'ed_pelt'->'change_indexes' @> to_jsonb(i.pos - 1)) AS \"Где изменился TPS\",\n c.report->>'verdict' AS \"Вердикт\", c.report->>'reason' AS \"Причина\"\nFROM benchmark_comparisons c\nWHERE coalesce(c.report->>'algorithm', 'ed_pelt') = 'ed_pelt'\n AND $__timeFilter(c.created_at)\n AND EXISTS (\n   SELECT 1 FROM jsonb_array_elements((c.report->'baseline') || (c.report->'candidate')) item\n   JOIN benchmark_groups g ON g.run_group_id::text = item->>'id'\n   WHERE g.stand_id IN (${stand:sqlstring})\n )\nORDER BY c.created_at DESC",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Baseline TPS"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Candidate TPS"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Изменение, %"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ED-PELT изменение, %"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Вердикт"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "no_regression": {
+                        "text": "нет регрессии",
+                        "color": "green"
+                      },
+                      "regression": {
+                        "text": "регрессия",
+                        "color": "red"
+                      },
+                      "insufficient_data": {
+                        "text": "мало данных",
+                        "color": "yellow"
+                      },
+                      "invalid_experiment": {
+                        "text": "ошибка замера",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ED-PELT"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "no_change_detected": {
+                        "text": "без изменений",
+                        "color": "green"
+                      },
+                      "change_detected": {
+                        "text": "есть изменение",
+                        "color": "yellow"
+                      },
+                      "regression": {
+                        "text": "падение",
+                        "color": "red"
+                      },
+                      "insufficient_data": {
+                        "text": "мало данных",
+                        "color": "yellow"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Baseline"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Candidate"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Порог, %"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Где изменился TPS"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 270
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Время": 0,
+              "Baseline": 1,
+              "Candidate": 2,
+              "Baseline TPS": 3,
+              "Candidate TPS": 4,
+              "Изменение, %": 5,
+              "Порог, %": 6,
+              "Вердикт": 7,
+              "ED-PELT": 8,
+              "ED-PELT изменение, %": 10,
+              "Причина": 11,
+              "ID сравнения": 12,
+              "Где изменился TPS": 9
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Накладные расходы Odyssey",
+      "type": "table",
+      "datasource": {
+        "type": "postgres",
+        "uid": "benchmark-results"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "WITH v(version, commit_hash) AS (VALUES\n  ('1.5.0', 'ba430956812e3d7051617e7c5fc477bf5ac53583'),\n  ('1.5.1', 'a2d276a033af57b30e64219ea4edda5f4b135a63'),\n  ('1.5.2', '2cca6bf26c1ba6d1bdce917f96a37bcb26408ffe'),\n  ('1.5.3', '7a8521b1b3046d5af66b028fc10c58e5ab7e1dd4'),\n  ('1.5.4', '7aafea9c6d17ef6983bcdd5e11227a6e75834c16'),\n  ('1.5.5', 'b01713077c33df2625e8dc80a97b87fe6f8e60ec')\n)\nSELECT c.created_at AS \"Время\",\n coalesce((SELECT version FROM v WHERE commit_hash = c.report->'candidate'->0->>'commit'), left(c.report->'candidate'->0->>'commit', 12)) AS \"Коммит\",\n (c.report->>'baseline_tps')::double precision AS \"Direct-pg TPS\",\n (c.report->>'candidate_tps')::double precision AS \"Odyssey TPS\",\n (c.report->>'tps_loss_percent')::double precision AS \"Потеря TPS, %\",\n (c.report->>'baseline_latency_ms')::double precision AS \"Direct-pg задержка, мс\",\n (c.report->>'candidate_latency_ms')::double precision AS \"Odyssey задержка, мс\",\n (c.report->>'latency_ratio')::double precision AS \"Рост задержки, раз\",\n c.id AS \"ID сравнения\"\nFROM benchmark_comparisons c\nWHERE c.report->>'algorithm' = 'direct_pg_overhead'\n AND $__timeFilter(c.created_at)\n AND EXISTS (\n   SELECT 1 FROM jsonb_array_elements((c.report->'baseline') || (c.report->'candidate')) item\n   JOIN benchmark_groups g ON g.run_group_id::text = item->>'id'\n   WHERE g.stand_id IN (${stand:sqlstring})\n )\nORDER BY c.created_at DESC",
+          "format": "table",
+          "rawQuery": true
+        }
+      ],
+      "options": {
+        "showHeader": true
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Коммит"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Direct-pg TPS"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Odyssey TPS"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Потеря TPS, %"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Direct-pg задержка, мс"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Odyssey задержка, мс"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Рост задержки, раз"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 3
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID сравнения"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 280
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Время": 0,
+              "Коммит": 1,
+              "Direct-pg TPS": 2,
+              "Odyssey TPS": 3,
+              "Потеря TPS, %": 4,
+              "Direct-pg задержка, мс": 5,
+              "Odyssey задержка, мс": 6,
+              "Рост задержки, раз": 7,
+              "ID сравнения": 8
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": []
+  }
+}

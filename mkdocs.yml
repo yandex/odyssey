@@ -150,6 +150,7 @@ nav:
     - Debugging: development/debugging.md
     - Packaging: development/packaging.md
     - Testing: development/testing.md
+    - CI benchmarks: development/benchmark-ci.md
   - About:
     - Community: about/community.md
     - Contributing: about/contributing.md

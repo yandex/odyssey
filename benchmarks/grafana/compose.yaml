@@ -1,0 +1,22 @@
+services:
+  grafana:
+    image: grafana/grafana:12.3.0
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      RESULTS_DB_ADDRESS: ${RESULTS_DB_ADDRESS:?Set RESULTS_DB_ADDRESS as host:port}
+      RESULTS_DB_NAME: ${RESULTS_DB_NAME:-benchmark}
+      RESULTS_DB_USER: ${RESULTS_DB_USER:?Set RESULTS_DB_USER}
+      RESULTS_DB_PASSWORD: ${RESULTS_DB_PASSWORD:?Set RESULTS_DB_PASSWORD}
+      RESULTS_DB_SSLMODE: ${RESULTS_DB_SSLMODE:-require}
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+volumes:
+  grafana-data:
