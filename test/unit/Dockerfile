@@ -17,6 +17,8 @@ RUN apt-get update -o Acquire::AllowInsecureRepositories=true && apt-get install
     libldap-dev \
     build-essential \
     cmake \
+    pkg-config \
+    liburing-dev \
     clang \
     bison flex \
     postgresql-client \

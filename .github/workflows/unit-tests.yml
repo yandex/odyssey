@@ -69,3 +69,20 @@ jobs:
     - name: Save logs on failure
       if: failure()
       uses: ./.github/actions/test-logs
+
+  unit-io-uring:
+    name: unit (io_uring)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+    - name: docker buildx
+      uses: docker/setup-buildx-action@v4
+    - name: Odyssey unit tests with BUILD_IO_URING=ON
+      shell: bash
+      run: make ci-unittests ODYSSEY_CMAKE_EXTRA="-DBUILD_IO_URING=ON" 2>&1 | tee test-run.log
+    - name: Save logs on failure
+      if: failure()
+      uses: ./.github/actions/test-logs
