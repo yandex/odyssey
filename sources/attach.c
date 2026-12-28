@@ -12,6 +12,7 @@
 #include <router.h>
 #include <backend.h>
 #include <server.h>
+#include <worker.h>
 
 od_frontend_status_t
 od_attach_extended_endpoint(od_instance_t *instance, od_router_t *router,
@@ -44,6 +45,14 @@ od_attach_extended_endpoint(od_instance_t *instance, od_router_t *router,
 
 	if (od_backend_not_connected(server)) {
 		od_rule_storage_t *storage = client->rule->storage;
+		if (od_worker_is_shutting_down()) {
+			/*
+			 * the instance is draining: do not open
+			 * new server connections
+			 */
+			od_router_close(router, client);
+			return OD_EATTACH;
+		}
 		int rc = od_backend_connect(server, NULL, client, storage);
 		if (rc == NOT_OK_RESPONSE) {
 			od_router_close(router, client);
