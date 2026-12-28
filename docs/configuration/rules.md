@@ -72,6 +72,7 @@ A special `user default` is used when no user is matched.
 | auto_route_ro_on_standby          | boolean                                | no (0)        | runtime (new connections) | Reserved for automatic routing of read-only queries to standby replicas; see the section below.                                                                            |
 | quantiles                         | string (comma-separated)               | — (not set)   | runtime (new connections) | Comma-separated list of quantile values for statistics collection; disabled when not set.                                                                                  |
 | catchup_timeout                   | duration (sec)                         | 0             | runtime (new connections) | Timeout for replica catchup operations; 0 = no timeout.                                                                                                                    |
+| rwr_wait_timeout                  | duration (ms)                          | global        | runtime (new connections) | Override the server-side timeout for read-your-writes `WAIT FOR LSN`; 0 = no timeout.                                                                                       |
 | catchup_checks                    | integer                                | 0             | runtime (new connections) | **Deprecated.** Accepted but ignored.                                                                                                                                      |
 | role                              | string (admin/client)                  | — (not set)   | runtime (new connections) | Route role. `"admin"` grants access to the admin console.                                                                                                                  |
 | client_show_id                    | boolean                                | no (0)        | runtime (new connections) | Include Odyssey client ID in log messages for this route.                                                                                                                  |
@@ -854,6 +855,18 @@ Specify maximum replication lag in seconds for the user
 See [catchup-timeout.md](../features/catchup-timeout.md) for more details
 
 `catchup_timeout 10`
+
+---
+
+## **rwr_wait_timeout**
+
+*duration*
+
+Override the global [`rwr_wait_timeout`](global.md#rwr_wait_timeout) for this
+user rule. It sets the server-side timeout for `WAIT FOR LSN`. If unset, the
+global value is used. Set to 0 for no timeout.
+
+`rwr_wait_timeout 30s`
 
 ---
 

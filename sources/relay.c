@@ -534,8 +534,9 @@ process_fcall_impl(od_relay_t *relay, machine_msg_t *msg, uint32_t timeout_ms)
 		return OD_ATTACH;
 	}
 
-	/* no need special handling - just write call and wait for rfq */
-
+	/* no need special handling - just write call and wait for rfq;
+	 * RWR consistency does not support fastpath FunctionCall messages.
+	 */
 	int rc = od_io_write(&server->io, msg, timeout_ms,
 			     OD_WAIT_QUERY_SERVER_WRITE);
 	if (rc != 0) {
