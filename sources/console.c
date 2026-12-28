@@ -2077,7 +2077,7 @@ static inline int od_console_show_clients_callback(od_client_t *client,
 		return NOT_OK_RESPONSE;
 	}
 	char data[64];
-	size_t data_len;
+	int32_t data_len;
 	/* type */
 	data_len = od_snprintf(data, sizeof(data), "C");
 	int rc;
@@ -2127,8 +2127,11 @@ static inline int od_console_show_clients_callback(od_client_t *client,
 		return NOT_OK_RESPONSE;
 	}
 	/* port */
-	od_getpeername(client->io.io, data, sizeof(data), 0, 1);
-	data_len = strlen(data);
+	data_len = -1;
+	rc = od_getpeername(client->io.io, data, sizeof(data), 0, 1);
+	if (rc >= 0) {
+		data_len = strlen(data);
+	}
 	rc = kiwi_be_write_data_row_add(stream, offset, data, data_len);
 	if (rc == NOT_OK_RESPONSE) {
 		return NOT_OK_RESPONSE;
@@ -2141,8 +2144,11 @@ static inline int od_console_show_clients_callback(od_client_t *client,
 		return NOT_OK_RESPONSE;
 	}
 	/* local_port */
-	od_getsockname(client->io.io, data, sizeof(data), 0, 1);
-	data_len = strlen(data);
+	data_len = -1;
+	rc = od_getsockname(client->io.io, data, sizeof(data), 0, 1);
+	if (rc >= 0) {
+		data_len = strlen(data);
+	}
 	rc = kiwi_be_write_data_row_add(stream, offset, data, data_len);
 	if (rc == NOT_OK_RESPONSE) {
 		return NOT_OK_RESPONSE;
