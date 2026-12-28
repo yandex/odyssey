@@ -2077,6 +2077,10 @@ static inline int od_rules_validate_endpoints(od_logger_t *logger,
 		}
 	}
 
+	for (size_t i = 0; i < storage->endpoints_count; ++i) {
+		od_storage_server_routing_slot_init(&storage->endpoints[i]);
+	}
+
 	return 0;
 }
 

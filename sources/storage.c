@@ -159,6 +159,13 @@ od_rule_storage_t *od_rules_storage_allocate(void)
 	return storage;
 }
 
+void od_storage_server_routing_slot_init(od_storage_endpoint_t *endp)
+{
+	atomic_init(&endp->servers_routing.count, 0);
+	mm_wait_list_init(&endp->servers_routing.wait_bus,
+			  &endp->servers_routing.count);
+}
+
 static void storage_free_now(od_rule_storage_t *storage)
 {
 	if (storage->name) {
@@ -179,6 +186,8 @@ static void storage_free_now(od_rule_storage_t *storage)
 		for (size_t i = 0; i < storage->endpoints_count; ++i) {
 			od_storage_endpoint_status_destroy(
 				&storage->endpoints[i].status);
+			mm_wait_list_destroy(
+				&storage->endpoints[i].servers_routing.wait_bus);
 			od_address_destroy(&storage->endpoints[i].address);
 		}
 
