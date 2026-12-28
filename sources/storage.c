@@ -27,6 +27,7 @@ void od_storage_endpoint_status_init(od_storage_endpoint_status_t *status)
 	status->alive = 1;
 	status->is_read_write = true;
 	status->repl_lag_sec = 0;
+	atomic_init(&status->server_version_major, 0);
 	mm_spinlock_init(&status->values_lock);
 }
 
@@ -56,6 +57,8 @@ void od_storage_endpoint_status_get(od_storage_endpoint_status_t *status,
 	out->is_read_write = status->is_read_write;
 	out->alive = status->alive;
 	out->repl_lag_sec = status->repl_lag_sec;
+	atomic_init(&out->server_version_major,
+		    atomic_load(&status->server_version_major));
 
 	mm_spinlock_unlock(&status->values_lock);
 }
@@ -69,7 +72,6 @@ void od_storage_endpoint_status_set(od_storage_endpoint_status_t *status,
 	status->is_read_write = value->is_read_write;
 	status->alive = value->alive;
 	status->repl_lag_sec = value->repl_lag_sec;
-
 	mm_spinlock_unlock(&status->values_lock);
 }
 
@@ -83,6 +85,23 @@ void od_storage_endpoint_status_set_dead(od_storage_endpoint_status_t *status)
 	endp_status.repl_lag_sec = 0;
 
 	od_storage_endpoint_status_set(status, &endp_status);
+}
+
+int od_storage_endpoint_set_server_version(od_storage_endpoint_t *endpoint,
+					   int server_version_major)
+{
+	atomic_int *version = &endpoint->status.server_version_major;
+	int previous = atomic_load(version);
+	while (previous != server_version_major &&
+	       !atomic_compare_exchange_weak(version, &previous,
+					     server_version_major)) {
+	}
+	return previous;
+}
+
+int od_storage_endpoint_server_version(od_storage_endpoint_t *endpoint)
+{
+	return atomic_load(&endpoint->status.server_version_major);
 }
 
 od_storage_watchdog_t *od_storage_watchdog_allocate(od_global_t *global)
