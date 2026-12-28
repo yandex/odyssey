@@ -1923,6 +1923,17 @@ static od_frontend_status_t run_plan_impl(od_xplan_t *xp, od_relay_t *relay,
 				return status;
 			}
 			forward_begin = -1;
+			if (server->xproto_err && i != count - 1) {
+				/*
+				 * the batch hit a backend error: like
+				 * postgres, the backend ignores everything
+				 * until Sync, so the entry which flushed the
+				 * batch must be skipped as well (upstream
+				 * master does the same via per-entry forwards
+				 * made in 9dcaa9d1)
+				 */
+				continue;
+			}
 		}
 
 		switch (entry->type) {
