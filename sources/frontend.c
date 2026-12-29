@@ -658,6 +658,18 @@ od_frontend_attach_to_endpoint(od_client_t *client, kiwi_params_t *route_params,
 				return OD_ESERVER_SOFT_OOM;
 			}
 
+			if (od_worker_is_shutting_down()) {
+				/*
+				 * the instance is draining: do not open
+				 * new server connections, let the client
+				 * reconnect to the replacement instance
+				 */
+				od_log(&instance->logger, client, server,
+				       "reject new server connection on shutdown");
+				od_router_close(router, client);
+				return OD_EGRACEFUL_SHUTDOWN;
+			}
+
 			atomic_fetch_add(&router->servers_routing, 1);
 
 			od_assert(client->source != NULL);
@@ -2772,6 +2784,16 @@ od_frontend_replication_proxy_attach(od_client_t *client,
 		return OD_ESERVER_SOFT_OOM;
 	}
 
+	if (od_worker_is_shutting_down()) {
+		/*
+		 * the instance is draining: do not open
+		 * new server connections
+		 */
+		od_log(&instance->logger, client, NULL,
+		       "reject replication proxy server connection on shutdown");
+		return OD_EGRACEFUL_SHUTDOWN;
+	}
+
 	char addr[256];
 	od_address_to_str(&endpoint->address, addr, sizeof(addr) - 1);
 
@@ -3094,6 +3116,12 @@ static void od_frontend_replication_proxy(od_client_t *client)
 		if (status == OD_ESERVER_SOFT_OOM) {
 			od_frontend_fatal(client, KIWI_OUT_OF_MEMORY,
 					  "soft out of memory");
+		} else if (status == OD_EGRACEFUL_SHUTDOWN) {
+			od_frontend_fatal_detailed(
+				client, KIWI_ADMIN_SHUTDOWN,
+				"The Odyssey instance is gracefully shutting down, and the connections are being drained",
+				"Try to reconnect",
+				"Odyssey is gracefully shutting down");
 		} else {
 			od_frontend_fatal(
 				client, KIWI_CONNECTION_FAILURE,
