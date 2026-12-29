@@ -13,6 +13,7 @@
 #include <client.h>
 #include <global.h>
 #include <instance.h>
+#include <util.h>
 
 void od_hba_init(od_hba_t *hba)
 {
@@ -97,28 +98,29 @@ void od_hba_rules_print(od_hba_t *hba, od_logger_t *logger)
 		char db_buf[256];
 		int db_pos = 0;
 		if (rule->database.flags & OD_HBA_NAME_ALL) {
-			db_pos += snprintf(db_buf + db_pos,
-					   sizeof(db_buf) - db_pos, "all");
+			db_pos += od_snprintf(db_buf + db_pos,
+					      sizeof(db_buf) - db_pos, "all");
 		} else if (rule->database.flags & OD_HBA_NAME_SAMEUSER) {
-			db_pos += snprintf(db_buf + db_pos,
-					   sizeof(db_buf) - db_pos, "sameuser");
+			db_pos += od_snprintf(db_buf + db_pos,
+					      sizeof(db_buf) - db_pos,
+					      "sameuser");
 		} else {
 			od_list_t *j;
 			od_list_foreach (&rule->database.values, j) {
 				od_hba_rule_name_item_t *item = od_container_of(
 					j, od_hba_rule_name_item_t, link);
 				if (db_pos > 0 && db_buf[db_pos - 1] != '(') {
-					db_pos += snprintf(
+					db_pos += od_snprintf(
 						db_buf + db_pos,
 						sizeof(db_buf) - db_pos, ",");
 				}
-				db_pos += snprintf(db_buf + db_pos,
-						   sizeof(db_buf) - db_pos,
-						   "%s", item->value);
+				db_pos += od_snprintf(db_buf + db_pos,
+						      sizeof(db_buf) - db_pos,
+						      "%s", item->value);
 			}
 		}
 		if (db_pos == 0) {
-			snprintf(db_buf, sizeof(db_buf), "(none)");
+			od_snprintf(db_buf, sizeof(db_buf), "(none)");
 		}
 
 		/* user names */
@@ -126,12 +128,12 @@ void od_hba_rules_print(od_hba_t *hba, od_logger_t *logger)
 		int user_pos = 0;
 		if (rule->user.flags & OD_HBA_NAME_ALL) {
 			user_pos +=
-				snprintf(user_buf + user_pos,
-					 sizeof(user_buf) - user_pos, "all");
+				od_snprintf(user_buf + user_pos,
+					    sizeof(user_buf) - user_pos, "all");
 		} else if (rule->user.flags & OD_HBA_NAME_SAMEUSER) {
-			user_pos += snprintf(user_buf + user_pos,
-					     sizeof(user_buf) - user_pos,
-					     "sameuser");
+			user_pos += od_snprintf(user_buf + user_pos,
+						sizeof(user_buf) - user_pos,
+						"sameuser");
 		} else {
 			od_list_t *j;
 			od_list_foreach (&rule->user.values, j) {
@@ -139,19 +141,19 @@ void od_hba_rules_print(od_hba_t *hba, od_logger_t *logger)
 					j, od_hba_rule_name_item_t, link);
 				if (user_pos > 0 &&
 				    user_buf[user_pos - 1] != '(') {
-					user_pos += snprintf(
+					user_pos += od_snprintf(
 						user_buf + user_pos,
 						sizeof(user_buf) - user_pos,
 						",");
 				}
 				user_pos +=
-					snprintf(user_buf + user_pos,
-						 sizeof(user_buf) - user_pos,
-						 "%s", item->value);
+					od_snprintf(user_buf + user_pos,
+						    sizeof(user_buf) - user_pos,
+						    "%s", item->value);
 			}
 		}
 		if (user_pos == 0) {
-			snprintf(user_buf, sizeof(user_buf), "(none)");
+			od_snprintf(user_buf, sizeof(user_buf), "(none)");
 		}
 
 		const char *addr_str =
