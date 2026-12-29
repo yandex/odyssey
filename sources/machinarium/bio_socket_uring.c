@@ -16,8 +16,10 @@
 
 typedef struct {
 	mm_uring_op_t recv;
+	mm_uring_op_t cancel;
 	mm_poll_t *owner;
 	mm_bio_t *bio;
+	struct io_uring_sqe *sqe; /* valid only while recv is PREPARED */
 	int result; /* -EAGAIN while waiting for the next chunk */
 	int offset;
 	/* A reader may release its buffer on timeout before the CQE arrives. */
@@ -27,6 +29,7 @@ typedef struct {
 static void mm_bio_recv_prepare(mm_uring_op_t *op, struct io_uring_sqe *sqe)
 {
 	mm_bio_recv_t *rx = mm_container_of(op, mm_bio_recv_t, recv);
+	rx->sqe = sqe;
 	io_uring_prep_recv(sqe, rx->bio->io->fd, rx->buf, sizeof(rx->buf), 0);
 }
 
@@ -35,7 +38,10 @@ static void mm_bio_recv_complete(mm_uring_op_t *op, int result, unsigned flags)
 	(void)flags;
 	mm_bio_recv_t *rx = mm_container_of(op, mm_bio_recv_t, recv);
 	if (rx->bio == NULL) {
-		mm_free(rx);
+		mm_uring_unqueue(&rx->cancel);
+		if (rx->cancel.state == MM_URING_OP_IDLE) {
+			mm_free(rx);
+		}
 		return;
 	}
 	rx->result = result;
@@ -44,6 +50,24 @@ static void mm_bio_recv_complete(mm_uring_op_t *op, int result, unsigned flags)
 	io->read_ready = 1;
 	io->handle.last_event = MM_R;
 	mm_cond_signal(&io->cond);
+}
+
+static void mm_bio_cancel_prepare(mm_uring_op_t *op, struct io_uring_sqe *sqe)
+{
+	mm_bio_recv_t *rx = mm_container_of(op, mm_bio_recv_t, cancel);
+	io_uring_prep_cancel(sqe, &rx->recv, 0);
+}
+
+static void mm_bio_cancel_complete(mm_uring_op_t *op, int result,
+				   unsigned flags)
+{
+	(void)result;
+	(void)flags;
+	mm_bio_recv_t *rx = mm_container_of(op, mm_bio_recv_t, cancel);
+	/* The recv and cancel CQEs can arrive in either order. */
+	if (rx->recv.state == MM_URING_OP_IDLE) {
+		mm_free(rx);
+	}
 }
 
 static mm_bio_recv_t *mm_bio_recv_create(mm_bio_t *bio)
@@ -59,6 +83,8 @@ static mm_bio_recv_t *mm_bio_recv_create(mm_bio_t *bio)
 	}
 	rx->recv.prepare = mm_bio_recv_prepare;
 	rx->recv.complete = mm_bio_recv_complete;
+	rx->cancel.prepare = mm_bio_cancel_prepare;
+	rx->cancel.complete = mm_bio_cancel_complete;
 	rx->owner = owner;
 	rx->bio = bio;
 	rx->result = -EAGAIN;
@@ -188,11 +214,18 @@ static void mm_bio_uring_free(mm_bio_t *bio)
 	}
 	bio->state = NULL;
 	rx->bio = NULL;
-	/* Once prepared, the receive owns its buffer until completion. */
 	mm_uring_unqueue(&rx->recv);
 	if (rx->recv.state == MM_URING_OP_IDLE) {
 		mm_free(rx);
+		return;
 	}
+	if (rx->recv.state == MM_URING_OP_PREPARED) {
+		/* Keep the SQ slot but drop the fd before it can be reused. */
+		io_uring_prep_nop(rx->sqe);
+		io_uring_sqe_set_data(rx->sqe, &rx->recv);
+		return;
+	}
+	mm_uring_queue(rx->owner, &rx->cancel);
 }
 
 const mm_bio_methods_t mm_bio_socket_uring_methods = {

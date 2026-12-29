@@ -64,11 +64,16 @@ const mm_socket_ops_t mm_socket_native = {
 };
 
 #ifdef HAVE_IO_URING
-/* The io_uring BIO is still a stub. Keep socket setup and teardown native. */
+static int mm_close_uring(mm_io_t *io)
+{
+	mm_bio_free(&io->bio_slots[MM_BIO_SOCKET]);
+	return mm_close_native(io);
+}
+
 const mm_socket_ops_t mm_socket_uring = {
 	.bio = &mm_bio_socket_uring_methods,
 	.create = mm_socket,
 	.connect = mm_connect_native,
-	.close = mm_close_native,
+	.close = mm_close_uring,
 };
 #endif
