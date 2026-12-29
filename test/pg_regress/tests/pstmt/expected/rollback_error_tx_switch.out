@@ -1,0 +1,37 @@
+-- a prepared ROLLBACK created in a failed transaction survives a backend switch
+DROP TABLE IF EXISTS rollback_error_tx_switch;
+NOTICE:  table "rollback_error_tx_switch" does not exist, skipping
+CREATE TABLE rollback_error_tx_switch (i integer PRIMARY KEY);
+INSERT INTO rollback_error_tx_switch VALUES (1);
+BEGIN;
+SELECT pg_backend_pid() AS old_pid \gset
+INSERT INTO rollback_error_tx_switch VALUES (1);
+ERROR:  duplicate key value violates unique constraint "rollback_error_tx_switch_pkey"
+DETAIL:  Key (i)=(1) already exists.
+ROLLBACK \parse rollback_error_tx_stmt
+\bind_named rollback_error_tx_stmt
+\g
+-- Drop the idle backend through Odyssey's console.
+\! psql "host=localhost port=6432 user=postgres dbname=console" -Atqc "drop servers postgres_server"
+-- Idle servers marked offline are closed by router cleanup.
+\! sleep 1
+BEGIN READ ONLY;
+SELECT pg_backend_pid() <> :old_pid AS switched,
+       current_setting('transaction_read_only') AS read_only;
+ switched | read_only 
+----------+-----------
+ t        | on
+(1 row)
+
+\bind_named rollback_error_tx_stmt
+\g
+BEGIN;
+UPDATE rollback_error_tx_switch SET i = 2 WHERE i = 1;
+COMMIT;
+SELECT i FROM rollback_error_tx_switch;
+ i 
+---
+ 2
+(1 row)
+
+DROP TABLE rollback_error_tx_switch;
