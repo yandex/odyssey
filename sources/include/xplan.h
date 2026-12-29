@@ -39,6 +39,13 @@ typedef enum {
 	OD_XPLAN_DELTA_ADD_SERVER_ONLY,
 
 	/*
+	 * remove pstmt only from server's hashmap
+	 * on a hidden (not sent by the client) Close in a failed
+	 * transaction deregistering a statement before its re-parse
+	 */
+	OD_XPLAN_DELTA_REMOVE_SERVER_ONLY,
+
+	/*
 	 * remove pstmt from client map, on Close
 	 */
 	OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY,
@@ -131,6 +138,20 @@ typedef enum {
 	 * that is virtualized (not sent to server)
 	 */
 	OD_XPLAN_VIRTUAL_COMMAND_COMPLETE,
+
+	/*
+	 * inserted Close('S') of an already registered stmt,
+	 * which CloseComplete must not be sent to client;
+	 * planned in a failed tx before the real re-parse
+	 */
+	OD_XPLAN_HIDDEN_CLOSE,
+
+	/*
+	 * inserted Parse ensuring the backend registration
+	 * of stmt, which ErrorResponse is forwarded to client
+	 * (unlike OD_XPLAN_PARSE_SHADOW)
+	 */
+	OD_XPLAN_PARSE_ENSURE,
 
 	/*
 	 * deferred simple query begin

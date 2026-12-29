@@ -64,6 +64,10 @@ static const char *plan_entry_type_str(od_xplan_entry_type_t type)
 		return "OD_XPLAN_DEFFERED_BEGIN";
 	case OD_XPLAN_VIRTUAL_COMMAND_COMPLETE:
 		return "OD_XPLAN_VIRTUAL_COMMAND_COMPLETE";
+	case OD_XPLAN_HIDDEN_CLOSE:
+		return "OD_XPLAN_HIDDEN_CLOSE";
+	case OD_XPLAN_PARSE_ENSURE:
+		return "OD_XPLAN_PARSE_ENSURE";
 	default:
 		abort();
 	}
@@ -83,6 +87,8 @@ static machine_msg_t *plan_entry_backend_msg(od_xplan_entry_t *entry)
 		break;
 	case OD_XPLAN_PARSE:
 	case OD_XPLAN_PARSE_SHADOW:
+	case OD_XPLAN_HIDDEN_CLOSE:
+	case OD_XPLAN_PARSE_ENSURE:
 		if (entry->srvmsg != NULL) {
 			return entry->srvmsg;
 		}
@@ -111,6 +117,8 @@ static const char *plan_delta_type_str(od_xplan_delta_type_t type)
 		return "OD_XPLAN_DELTA_ADD_CLIENT_ONLY";
 	case OD_XPLAN_DELTA_ADD_SERVER_ONLY:
 		return "OD_XPLAN_DELTA_ADD_SERVER_ONLY";
+	case OD_XPLAN_DELTA_REMOVE_SERVER_ONLY:
+		return "OD_XPLAN_DELTA_REMOVE_SERVER_ONLY";
 	case OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY:
 		return "OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY";
 	case OD_XPLAN_DELTA_REMOVE_ALL:
@@ -266,6 +274,23 @@ static void entry_init_parse_shadow(od_xplan_entry_t *e, od_pstmt_t *pstmt,
 			    NULL);
 }
 
+static void entry_init_hidden_close(od_xplan_entry_t *e, od_pstmt_t *pstmt,
+				    machine_msg_t *inserted_close)
+{
+	entry_init_internal(e, OD_XPLAN_HIDDEN_CLOSE, NULL, inserted_close,
+			    NULL, OD_XPLAN_DELTA_REMOVE_SERVER_ONLY, NULL,
+			    pstmt, NULL);
+}
+
+static void entry_init_parse_ensure(od_xplan_entry_t *e, od_pstmt_t *pstmt,
+				    machine_msg_t *original,
+				    machine_msg_t *inserted_parse)
+{
+	entry_init_internal(e, OD_XPLAN_PARSE_ENSURE, original, inserted_parse,
+			    NULL, OD_XPLAN_DELTA_ADD_SERVER_ONLY, NULL, pstmt,
+			    NULL);
+}
+
 static void entry_init_virtual_error_response(od_xplan_entry_t *e,
 					      machine_msg_t *original,
 					      machine_msg_t *msg)
@@ -408,6 +433,45 @@ xplan_append_parse_shadow(od_xplan_t *xp, od_pstmt_t *pstmt,
 }
 
 static inline od_frontend_status_t
+xplan_append_parse_ensure(od_xplan_t *xp, od_pstmt_t *pstmt,
+			  machine_msg_t *original,
+			  machine_msg_t *inserted_parse)
+{
+	od_xplan_entry_t e;
+	entry_init_parse_ensure(&e, pstmt, original, inserted_parse);
+
+	int rc = xplan_append(xp, &e);
+	if (rc != 0) {
+		return OD_EOOM;
+	}
+
+	return OD_OK;
+}
+
+static inline od_frontend_status_t xplan_append_hidden_close(od_xplan_t *xp,
+							     od_pstmt_t *pstmt)
+{
+	machine_msg_t *cmsg =
+		kiwi_fe_write_close(NULL, KIWI_FE_CLOSE_PREPARED_STATEMENT,
+				    (char *)pstmt->name,
+				    (int)strlen(pstmt->name) + 1);
+	if (cmsg == NULL) {
+		return OD_EOOM;
+	}
+
+	od_xplan_entry_t e;
+	entry_init_hidden_close(&e, pstmt, cmsg);
+
+	int rc = xplan_append(xp, &e);
+	if (rc != 0) {
+		machine_msg_free(cmsg);
+		return OD_EOOM;
+	}
+
+	return OD_OK;
+}
+
+static inline od_frontend_status_t
 xplan_append_virtual_error_response(od_xplan_t *xp, machine_msg_t *original,
 				    machine_msg_t *msg)
 {
@@ -541,6 +605,7 @@ static od_pstmt_t *plan_client_get_pstmt(od_xplan_t *xp, od_client_t *client,
 
 		switch (delta->type) {
 		case OD_XPLAN_DELTA_ADD_SERVER_ONLY:
+		case OD_XPLAN_DELTA_REMOVE_SERVER_ONLY:
 		case OD_XPLAN_DELTA_NONE:
 		case OD_XPLAN_DELTA_ADD_PORTAL:
 		case OD_XPLAN_DELTA_REMOVE_PORTAL:
@@ -601,6 +666,7 @@ static od_pstmt_t *plan_client_get_portal(od_xplan_t *xp, od_client_t *client,
 
 		switch (delta->type) {
 		case OD_XPLAN_DELTA_ADD_SERVER_ONLY:
+		case OD_XPLAN_DELTA_REMOVE_SERVER_ONLY:
 		case OD_XPLAN_DELTA_NONE:
 		case OD_XPLAN_DELTA_ADD_BOTH:
 		case OD_XPLAN_DELTA_ADD_CLIENT_ONLY:
@@ -666,6 +732,15 @@ static int plan_server_has_pstmt(od_xplan_t *xp, od_server_t *server,
 			/* non-server pstmts op */
 			break;
 
+		case OD_XPLAN_DELTA_REMOVE_SERVER_ONLY:
+			/*
+			 * the hidden Close is always planned right
+			 * before the real Parse re-registering the
+			 * same pstmt, so the adding delta below is
+			 * found first; nothing to do here
+			 */
+			break;
+
 		case OD_XPLAN_DELTA_ADD_SERVER_ONLY:
 			/* fallthrough */
 		case OD_XPLAN_DELTA_ADD_BOTH:
@@ -688,10 +763,9 @@ static int plan_server_has_pstmt(od_xplan_t *xp, od_server_t *server,
 	return od_server_has_pstmt(server, pstmt);
 }
 
-static inline od_frontend_status_t plan_predeploy_pstmt(od_xplan_t *xp,
-							od_server_t *server,
-							machine_msg_t *clmsg,
-							od_pstmt_t *pstmt)
+static inline od_frontend_status_t
+plan_predeploy_pstmt_impl(od_xplan_t *xp, od_server_t *server,
+			  machine_msg_t *clmsg, od_pstmt_t *pstmt, int err_fwd)
 {
 	if (plan_server_has_pstmt(xp, server, pstmt)) {
 		return OD_OK;
@@ -702,7 +776,19 @@ static inline od_frontend_status_t plan_predeploy_pstmt(od_xplan_t *xp,
 		return OD_EOOM;
 	}
 
+	if (err_fwd) {
+		return xplan_append_parse_ensure(xp, pstmt, clmsg, pmsg);
+	}
+
 	return xplan_append_parse_shadow(xp, pstmt, clmsg, pmsg);
+}
+
+static inline od_frontend_status_t plan_predeploy_pstmt(od_xplan_t *xp,
+							od_server_t *server,
+							machine_msg_t *clmsg,
+							od_pstmt_t *pstmt)
+{
+	return plan_predeploy_pstmt_impl(xp, server, clmsg, pstmt, 0);
 }
 
 static od_frontend_status_t plan_parse(od_relay_t *relay, od_xplan_t *xp,
@@ -749,12 +835,39 @@ static od_frontend_status_t plan_parse(od_relay_t *relay, od_xplan_t *xp,
 	/* we now hold the ref to pstmt */
 
 	if (plan_server_has_pstmt(xp, server, pstmt)) {
-		/*
-		 * note: xplan entry will hold the ref
-		 */
-		st = xplan_append_virtual_parse_complete(xp, pstmt_name, pstmt,
-							 msg);
-	} else {
+		if (server->is_error_tx) {
+			/*
+			 * PostgreSQL accepts a Parse only for transaction
+			 * exit statements and rejects everything else with
+			 * 25P02, so a virtual ParseComplete would hide the
+			 * real backend answer, see:
+			 * https://github.com/postgres/postgres/blob/REL_18_6/src/backend/tcop/postgres.c#L1491
+			 * https://github.com/postgres/postgres/blob/REL_18_6/src/backend/tcop/postgres.c#L1741
+			 * https://github.com/postgres/postgres/blob/REL_18_6/src/backend/tcop/postgres.c#L2248
+			 *
+			 * deregister the statement with an hidden Close (it
+			 * also makes the duplicate check unreachable, since
+			 * the re-parse runs under the same cached name) and
+			 * fall through to the real Parse: the backend itself
+			 * answers ParseComplete or 25P02
+			 */
+			st = xplan_append_hidden_close(xp, pstmt);
+			if (st != OD_OK) {
+				od_pstmt_unref(pstmt);
+				return st;
+			}
+		} else {
+			/*
+			 * note: xplan entry will hold the ref
+			 */
+			st = xplan_append_virtual_parse_complete(xp, pstmt_name,
+								 pstmt, msg);
+			od_pstmt_unref(pstmt);
+			return st;
+		}
+	}
+
+	{
 		machine_msg_t *pmsg = od_pstmt_parse_of(pstmt);
 		if (pmsg != NULL) {
 			/*
@@ -1188,10 +1301,12 @@ plan_error_tx_bind(od_xplan_t *xp, od_client_t *client, machine_msg_t *msg)
 	(void)portal_name;
 	(void)portal_name_len;
 
+	od_server_t *server = client->server;
+
 	/*
-	 * only the committed client map is consulted and no deltas are
-	 * planned: the backend will not create anything until ROLLBACK
-	 * (Parse is rejected with 25P02), so the maps must stay intact
+	 * include pending Parse deltas earlier in this batch: PostgreSQL
+	 * accepts a Parse for transaction exit statements such as ROLLBACK
+	 * even while the transaction is failed
 	 */
 	od_pstmt_t *pstmt = plan_client_get_pstmt(xp, client, pstmt_name);
 	if (pstmt == NULL) {
@@ -1207,6 +1322,20 @@ plan_error_tx_bind(od_xplan_t *xp, od_client_t *client, machine_msg_t *msg)
 	int pstmt_start_offset = kiwi_be_bind_opname_offset(data, size);
 	if (pstmt_start_offset < 0) {
 		return OD_ECLIENT_PROTOCOL_ERROR;
+	}
+
+	/*
+	 * the backend may not know the statement: a fresh backend after a
+	 * switch, or the registration destroyed by the hidden Close of
+	 * a failed  re-parse. re-registration is decided by the backend
+	 * itself: a transaction exit statement re-registers and the Bind
+	 * runs, everything else is rejected with 25P02 forwarded to the
+	 * client
+	 */
+	od_frontend_status_t st =
+		plan_predeploy_pstmt_impl(xp, server, msg, pstmt, 1);
+	if (st != OD_OK) {
+		return st;
 	}
 
 	machine_msg_t *bmsg =
@@ -1239,10 +1368,20 @@ plan_error_tx_describe(od_xplan_t *xp, od_client_t *client, machine_msg_t *msg)
 						 NULL /* no rewrite */);
 	}
 
+	od_server_t *server = client->server;
+
+	/* include pending Parse deltas, see plan_error_tx_bind */
 	od_pstmt_t *pstmt = plan_client_get_pstmt(xp, client, pstmt_name);
 	if (pstmt == NULL) {
 		return xplan_append_fwd_no_delta(xp, msg,
 						 NULL /* no rewrite */);
+	}
+
+	/* ensure the backend knows the statement, see plan_error_tx_bind */
+	od_frontend_status_t st =
+		plan_predeploy_pstmt_impl(xp, server, msg, pstmt, 1);
+	if (st != OD_OK) {
+		return st;
 	}
 
 	/* will create copy of name for pstmt, so no ref needed */
@@ -1261,6 +1400,9 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 
 	size_t count = mm_vector_size(&xbuf->msgs);
 
+	/* handle Flush/Sync out of cycle */
+	--count;
+
 	for (size_t i = 0; i < count; ++i) {
 		od_xbuf_msg_t *m = mm_vector_get(&xbuf->msgs, i);
 		machine_msg_t *msg = m->msg;
@@ -1272,6 +1414,9 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 			status = xplan_append_deferred_begin(xp, msg);
 		} else {
 			switch (msg_fe_type(msg)) {
+			case KIWI_FE_PARSE:
+				status = plan_parse(relay, xp, m);
+				break;
 			case KIWI_FE_BIND:
 				status = plan_error_tx_bind(xp, client, msg);
 				break;
@@ -1292,9 +1437,27 @@ static od_frontend_status_t plan_error_tx(od_xplan_t *xp, od_relay_t *relay)
 		if (status != OD_OK) {
 			return status;
 		}
+
+		if (mm_vector_size(&xp->entries) == 0) {
+			continue;
+		}
+
+		od_xplan_entry_t *last = mm_vector_back(&xp->entries);
+		if (last->type == OD_XPLAN_VIRTUAL_ERROR_RESPONSE ||
+		    xp->errored) {
+			/*
+			 * last planned was (or will be) an error response -
+			 * now skip all until flush/sync (which is last in
+			 * xbuf), the backend discards them anyway
+			 */
+			break;
+		}
 	}
 
-	return OD_OK;
+	od_xbuf_msg_t *last = mm_vector_back(&xbuf->msgs);
+	od_assert(msg_fe_type(last->msg) == KIWI_FE_FLUSH ||
+		  msg_fe_type(last->msg) == KIWI_FE_SYNC);
+	return xplan_append_fwd_no_delta(xp, last->msg, NULL /* no rewrite */);
 }
 
 static od_frontend_status_t plan_with_pstmt_support(od_xplan_t *xp,
@@ -1470,6 +1633,9 @@ delta_apply(od_xplan_delta_t *delta, od_client_t *client, od_server_t *server)
 	case OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY:
 		od_client_remove_pstmt(client, delta->client_pstmt);
 		break;
+	case OD_XPLAN_DELTA_REMOVE_SERVER_ONLY:
+		od_server_remove_pstmt(server, delta->pstmt);
+		break;
 	case OD_XPLAN_DELTA_REMOVE_CLIENT_ONLY_BY_NAME:
 		od_client_remove_pstmt(client, delta->client_pstmt);
 		break;
@@ -1641,6 +1807,106 @@ static od_frontend_status_t run_parse_shadow(od_xplan_entry_t *ps,
 	machine_msg_free(msg);
 
 	return status;
+}
+
+static od_frontend_status_t run_hidden_close(od_xplan_entry_t *ps,
+					     od_client_t *client,
+					     od_server_t *server,
+					     uint32_t timeout_ms)
+{
+	(void)ps;
+
+	od_instance_t *instance = client->global->instance;
+
+	machine_msg_t *msg = od_read(&server->io, timeout_ms);
+	if (msg == NULL) {
+		return OD_ESERVER_READ;
+	}
+
+	od_frontend_status_t status;
+
+	kiwi_be_type_t type = msg_be_type(msg);
+	switch (type) {
+	case KIWI_BE_CLOSE_COMPLETE:
+		/*
+		 * drop the response - the client did not send Close, the
+		 * delta is applied by the common plan gates
+		 */
+		status = OD_OK;
+		break;
+	case KIWI_BE_ERROR_RESPONSE:
+		/*
+		 * an hidden Close is not expected to fail (PostgreSQL
+		 * answers CloseComplete even for unknown names), handle
+		 * it only as a safety net: the book is not updated and
+		 * the connection is torn down
+		 */
+		od_backend_error(server, "main", machine_msg_data(msg),
+				 machine_msg_size(msg));
+		od_error(&instance->logger, "main", client, server,
+			 "run_hidden_close: ErrorResponse met");
+		status = OD_ESERVER_READ;
+		break;
+	default:
+		od_error(
+			&instance->logger, "main", client, server,
+			"run_hidden_close: unexpected msg type from server '%c'",
+			type);
+		status = OD_ESERVER_READ;
+		break;
+	}
+
+	machine_msg_free(msg);
+
+	return status;
+}
+
+static od_frontend_status_t run_parse_ensure(od_xplan_entry_t *ps,
+					     od_client_t *client,
+					     od_server_t *server,
+					     uint32_t timeout_ms)
+{
+	(void)ps;
+
+	od_instance_t *instance = client->global->instance;
+
+	machine_msg_t *msg = od_read(&server->io, timeout_ms);
+	if (msg == NULL) {
+		return OD_ESERVER_READ;
+	}
+
+	char *data = machine_msg_data(msg);
+	int size = machine_msg_size(msg);
+
+	kiwi_be_type_t type = msg_be_type(msg);
+	switch (type) {
+	case KIWI_BE_PARSE_COMPLETE:
+		/* drop response - client should not see PC from shadow parse */
+		machine_msg_free(msg);
+		return OD_OK;
+	case KIWI_BE_ERROR_RESPONSE:
+		/*
+		 * the backend rejected the inserted Parse (a regular
+		 * statement in a failed transaction is rejected with
+		 * 25P02). the error is the real answer of the following
+		 * Bind/Describe - forward it to the client and skip the
+		 * rest of the batch until Sync, just like the backend
+		 * discards its own input
+		 */
+		server->xproto_err = 1;
+		od_backend_error(server, "main", data, size);
+		if (od_write(&client->io, msg) != 0) {
+			return OD_ECLIENT_WRITE;
+		}
+		return OD_OK;
+	default:
+		od_error(
+			&instance->logger, "main", client, server,
+			"run_parse_ensure: unexpected msg type from server '%c'",
+			type);
+		machine_msg_free(msg);
+		return OD_ESERVER_READ;
+	}
 }
 
 static od_frontend_status_t run_deferred_begin(od_xplan_entry_t *ps,
@@ -1946,6 +2212,14 @@ static od_frontend_status_t run_plan_impl(od_xplan_t *xp, od_relay_t *relay,
 			break;
 		case OD_XPLAN_PARSE_SHADOW:
 			status = run_parse_shadow(entry, client, server,
+						  timeout_ms);
+			break;
+		case OD_XPLAN_PARSE_ENSURE:
+			status = run_parse_ensure(entry, client, server,
+						  timeout_ms);
+			break;
+		case OD_XPLAN_HIDDEN_CLOSE:
+			status = run_hidden_close(entry, client, server,
 						  timeout_ms);
 			break;
 		case OD_XPLAN_VIRTUAL_ERROR_RESPONSE:
