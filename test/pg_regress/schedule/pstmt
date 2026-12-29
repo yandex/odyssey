@@ -5,3 +5,7 @@ test: deallocate_across_switch
 test: shared_backend
 test: sql_execute
 test: prepared_hazards
+test: rollback_error_tx_switch
+test: error_tx_reparse
+test: unnamed_rollback_cycles
+test: unnamed_bind_after_rollback
