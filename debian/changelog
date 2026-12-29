@@ -1,3 +1,11 @@
+odyssey (1.5.7-1) unstable; urgency=medium
+
+  * Fix prepared statement tracking after errors (#1957) (#1962)
+  * Apply pool_smart_discard changes on reload (#1946) (#1954)
+  * support protocol negotiation (#1468) (#1951)
+
+ -- Yandex Database Team <mdb-admin@yandex-team.ru>  Tue, 29 Dec 2026 17:53:12 +0500
+
 odyssey (1.5.6-1) unstable; urgency=medium
 
   * remove DISCARD PLANS from smart discard
