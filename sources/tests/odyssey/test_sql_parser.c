@@ -175,6 +175,15 @@ static void test_set_default(void)
 		    "(set search_path=default)") == 0);
 }
 
+static void test_reset(void)
+{
+	/* RESET is SET ... = DEFAULT: an empty value restores the default. */
+	test(strcmp(parse_ok("RESET odyssey.parser_mode"),
+		    "(set odyssey.parser_mode=default)") == 0);
+	test(strcmp(parse_ok("reset search_path;"),
+		    "(set search_path=default)") == 0);
+}
+
 static void test_set_session_local(void)
 {
 	test(strcmp(parse_ok("SET SESSION search_path = public"),
@@ -644,6 +653,21 @@ static void test_parse_fill_ctx(void)
 	test(ctx.s2[0] == '\0');
 	test(ctx.s2_long == NULL);
 	od_query_ctx_reset(&ctx);
+
+	/* RESET — same as SET ... DEFAULT in both parsers */
+	od_config_query_parsing_t *reset_parsing[] = { &s_minimal_parsing,
+						       &s_full_parsing };
+	for (size_t i = 0; i < 2; ++i) {
+		od_linear_alloc_reset(&s_arena, 0);
+		od_query_parse_fill_ctx("RESET odyssey.parser_mode",
+					strlen("RESET odyssey.parser_mode"),
+					&s_arena, &ctx, reset_parsing[i]);
+		test(!od_query_ctx_has(&ctx, OD_QUERY_CTX_PARSE_ERROR));
+		test(od_query_ctx_has(&ctx, OD_QUERY_CTX_IS_SET));
+		test(strcmp(ctx.s1, "odyssey.parser_mode") == 0);
+		test(ctx.s2[0] == '\0');
+		od_query_ctx_reset(&ctx);
+	}
 
 	/* BEGIN */
 	od_linear_alloc_reset(&s_arena, 0);
@@ -1509,6 +1533,7 @@ void odyssey_test_sql_minimal_parser(void)
 	test_set_to();
 	test_set_string_value();
 	test_set_default();
+	test_reset();
 	test_set_session_local();
 	test_set_dotted_name();
 	test_set_boolean_values();

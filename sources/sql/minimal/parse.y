@@ -132,6 +132,7 @@ typedef od_sql_location_t od_sql_minimal_yyltype_t;
 
 /* session / admin */
 %token <str> KW_SET
+%token <str> KW_RESET
 %token <str> KW_SHOW
 %token <str> KW_LOCAL
 %token <str> KW_SESSION
@@ -165,6 +166,7 @@ typedef od_sql_location_t od_sql_minimal_yyltype_t;
 
 %type <node> stmt
 %type <node> set_stmt
+%type <node> reset_stmt
 %type <node> show_stmt
 %type <node> begin_stmt
 %type <node> deallocate_stmt
@@ -203,6 +205,7 @@ opt_semicolons:
 
 stmt:
 	  set_stmt
+	| reset_stmt
 	| show_stmt
 	| begin_stmt
 	| deallocate_stmt
@@ -227,6 +230,7 @@ unreserved_keyword:
     | KW_OFF
     | KW_PLANS
     | KW_PREPARE
+    | KW_RESET
     | KW_SEQUENCES
     | KW_SESSION
     | KW_SET
@@ -323,6 +327,19 @@ opt_set_scope:
 	  %empty
 	| KW_SESSION
 	| KW_LOCAL
+	;
+
+/* RESET name is the same as SET name = DEFAULT */
+reset_stmt:
+	  KW_RESET var_name
+		{
+			od_sql_minimal_set_stmt_t *n =
+				ALLOC_NODE(ctx, set, OD_SQL_MINIMAL_NODE_TYPE_SET_STMT);
+			if (n == NULL) YYABORT;
+			n->key   = $2; $2 = NULL;
+			n->value = NULL;
+			$$ = (od_sql_minimal_node_t *)n;
+		}
 	;
 
 show_stmt:

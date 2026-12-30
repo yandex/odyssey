@@ -898,12 +898,14 @@ static void parse_full(const char *query, uint32_t query_len,
 	} else if (IsA(node, VariableSetStmt)) {
 		VariableSetStmt *vsstmt = castNode(VariableSetStmt, node);
 		if (vsstmt->kind == VAR_SET_DEFAULT ||
+		    vsstmt->kind == VAR_RESET ||
 		    (vsstmt->kind == VAR_SET_VALUE && vsstmt->args != NULL &&
 		     list_length(vsstmt->args) == 1)) {
 			od_query_ctx_set(ctx, OD_QUERY_CTX_IS_SET);
 			od_snprintf(ctx->s1, sizeof(ctx->s1), "%s",
 				    vsstmt->name);
-			if (vsstmt->kind == VAR_SET_DEFAULT) {
+			if (vsstmt->kind == VAR_SET_DEFAULT ||
+			    vsstmt->kind == VAR_RESET) {
 				return;
 			}
 
