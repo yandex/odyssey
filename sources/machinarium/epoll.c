@@ -7,9 +7,11 @@
 
 #include <assert.h>
 #include <string.h>
+#include <errno.h>
 
 #include <unistd.h>
 #include <sys/epoll.h>
+#include <sys/signalfd.h>
 
 #include <machinarium/machinarium.h>
 #include <machinarium/epoll.h>
@@ -23,7 +25,40 @@ struct mm_epoll_t {
 	struct epoll_event *list;
 	int size;
 	int count;
+
+	struct {
+		int fd;
+		mm_signal_cb_t cb;
+		void *cb_arg;
+	} signal;
 };
+
+static int init_signalfd(mm_epoll_t *epoll)
+{
+	epoll->signal.cb = NULL;
+	epoll->signal.cb_arg = NULL;
+
+	sigset_t mask;
+	sigemptyset(&mask);
+	epoll->signal.fd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+	if (epoll->signal.fd == -1) {
+		return -1;
+	}
+
+	struct epoll_event ev;
+	ev.events = EPOLLET | EPOLLIN | EPOLLRDHUP;
+	assert(epoll->count < epoll->size);
+	ev.data.ptr = (void *)(&epoll->signal);
+
+	if (epoll_ctl(epoll->fd, EPOLL_CTL_ADD, epoll->signal.fd, &ev) != -1) {
+		epoll->count++;
+	} else {
+		close(epoll->signal.fd);
+		return -1;
+	}
+
+	return 0;
+}
 
 static mm_poll_t *mm_epoll_create(void)
 {
@@ -48,6 +83,14 @@ static mm_poll_t *mm_epoll_create(void)
 		mm_free(epoll);
 		return NULL;
 	}
+
+	if (init_signalfd(epoll)) {
+		close(epoll->fd);
+		mm_free(epoll->list);
+		mm_free(epoll);
+		return NULL;
+	}
+
 	return &epoll->poll;
 }
 
@@ -66,6 +109,10 @@ static int mm_epoll_shutdown(mm_poll_t *poll)
 	if (epoll->fd != -1) {
 		close(epoll->fd);
 		epoll->fd = -1;
+	}
+	if (epoll->signal.fd != -1) {
+		close(epoll->signal.fd);
+		epoll->signal.fd = -1;
 	}
 	return 0;
 }
@@ -90,10 +137,35 @@ static inline int mm_epoll_is_close_event(const struct epoll_event *ev)
 	return ev->events & EPOLLHUP || ev->events & EPOLLRDHUP;
 }
 
+static inline int drain_signals(mm_epoll_t *epoll)
+{
+	while (1) {
+		struct signalfd_siginfo si;
+		int rc = read(epoll->signal.fd, &si, sizeof(si));
+		if (rc != sizeof(si)) {
+			if (errno == EINTR) {
+				continue;
+			}
+			if (errno == EAGAIN || errno == EWOULDBLOCK) {
+				break;
+			}
+
+			return 1;
+		}
+
+		if (epoll->signal.cb != NULL) {
+			epoll->signal.cb(epoll->signal.cb_arg, si.ssi_signo);
+		}
+	}
+
+	return 0;
+}
+
 static int mm_epoll_step(mm_poll_t *poll, int timeout)
 {
 	mm_epoll_t *epoll = (mm_epoll_t *)poll;
 	if (epoll->count == 0) {
+		/* the signalfd keeps epoll->count >= 1, so step never sees an empty poll */
 		return 0;
 	}
 	int count;
@@ -104,6 +176,16 @@ static int mm_epoll_step(mm_poll_t *poll, int timeout)
 	int i = 0;
 	while (i < count) {
 		struct epoll_event *ev = &epoll->list[i];
+
+		/* see init_signalfd */
+		if (ev->data.ptr == (void *)(&epoll->signal)) {
+			if (drain_signals(epoll) != 0) {
+				return -1;
+			}
+			++i;
+			continue;
+		}
+
 		mm_fd_t *fd = ev->data.ptr;
 
 		fd->last_event = 0;
@@ -228,10 +310,70 @@ static int mm_epoll_del(mm_poll_t *poll, mm_fd_t *fd)
 	return mm_epoll_modify(poll, fd, 0);
 }
 
+static int mm_epoll_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
+			   mm_signal_cb_t cb, void *arg)
+{
+	mm_epoll_t *epoll = (mm_epoll_t *)poll;
+
+	if (ignore) {
+		for (int signo = 1; signo < NSIG; ++signo) {
+			if (sigismember(ignore, signo)) {
+				signal(signo, SIG_IGN);
+			}
+		}
+	}
+
+	sigset_t mask;
+	sigemptyset(&mask);
+	if (set) {
+		for (int signo = 1; signo < NSIG; ++signo) {
+			if (!sigismember(set, signo)) {
+				continue;
+			}
+			if (ignore && sigismember(ignore, signo)) {
+				continue;
+			}
+			if (signo == SIGKILL || signo == SIGSTOP) {
+				continue;
+			}
+			sigaddset(&mask, signo);
+		}
+	}
+
+	/*
+	 * bind the filter before touching the thread signal mask: a
+	 * signal already pending stays pending (it is blocked) and
+	 * becomes readable through the fd, so nothing gets delivered
+	 * with the default disposition
+	 */
+	if (signalfd(epoll->signal.fd, &mask, 0) == -1) {
+		return -1;
+	}
+
+	/*
+	 * signalfd delivers only blocked signals, so block what we
+	 * watch; never unblock: a signal that leaves the watched set
+	 * stays blocked, so it can never be delivered with the
+	 * default disposition behind the signal manager
+	 */
+	if (set) {
+		pthread_sigmask(SIG_BLOCK, set, NULL);
+	}
+	if (ignore) {
+		pthread_sigmask(SIG_BLOCK, ignore, NULL);
+	}
+
+	epoll->signal.cb = cb;
+	epoll->signal.cb_arg = arg;
+
+	return 0;
+}
+
 mm_pollif_t mm_epoll_if = { .name = "epoll",
 			    .create = mm_epoll_create,
 			    .free = mm_epoll_free,
 			    .shutdown = mm_epoll_shutdown,
 			    .step = mm_epoll_step,
 			    .add = mm_epoll_add,
-			    .del = mm_epoll_del };
+			    .del = mm_epoll_del,
+			    .sigset = mm_epoll_sigset };

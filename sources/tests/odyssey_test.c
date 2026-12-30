@@ -46,6 +46,7 @@ extern void machinarium_test_condition0(void);
 extern void machinarium_test_stat(void);
 extern void machinarium_test_signal0(void);
 extern void machinarium_test_signal1(void);
+extern void machinarium_test_signal2(void);
 extern void machinarium_test_channel_create(void);
 extern void machinarium_test_channel_rw0(void);
 extern void machinarium_test_channel_rw1(void);
@@ -203,6 +204,7 @@ int main(int argc, char *argv[])
 	odyssey_test(machinarium_test_stat);
 	odyssey_test(machinarium_test_signal0);
 	odyssey_test(machinarium_test_signal1);
+	odyssey_test(machinarium_test_signal2);
 	odyssey_test(machinarium_test_channel_create);
 	odyssey_test(machinarium_test_channel_rw0);
 	odyssey_test(machinarium_test_channel_rw1);
