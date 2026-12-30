@@ -9,21 +9,48 @@
 #include <signal.h>
 #include <unistd.h>
 
-#if defined(__linux__)
-#include <sys/signalfd.h>
-#else
-#include <fcntl.h>
-#endif
-
 #include <machinarium/machinarium.h>
 #include <machinarium/signal_mgr.h>
-#include <machinarium/fd.h>
 #include <machinarium/machine.h>
-#include <machinarium/socket.h>
 
-static void mm_signalmgr_on_read(mm_fd_t *handle)
+#if defined(__linux__)
+/* the signal is consumed when it is read from the signalfd */
+static void mm_signalmgr_consume(int signo)
 {
-	mm_signalmgr_t *mgr = handle->on_read_arg;
+	(void)signo;
+}
+#else
+/* EVFILT_SIGNAL only observes the generation: on macOS the signal
+ * stays pending (sigpending() does not even report it), so it must
+ * be consumed via sigwait() - it returns without blocking */
+static void mm_signalmgr_consume(int signo)
+{
+	sigset_t mask;
+	sigemptyset(&mask);
+	sigaddset(&mask, signo);
+	int got = 0;
+	sigwait(&mask, &got);
+	(void)got;
+}
+#endif
+
+static int mm_signalmgr_pending_pop(mm_signalmgr_t *mgr)
+{
+	int signo;
+	for (signo = 1; signo < NSIG; signo++) {
+		if (sigismember(&mgr->pending, signo)) {
+			sigdelset(&mgr->pending, signo);
+			return signo;
+		}
+	}
+	return 0;
+}
+
+static void mm_signalmgr_cb(void *arg, int signo)
+{
+	mm_signalmgr_t *mgr = arg;
+
+	sigaddset(&mgr->pending, signo);
 
 	/* do one-time wakeup and detach all readers */
 	mm_list_t *i, *n;
@@ -36,230 +63,67 @@ static void mm_signalmgr_on_read(mm_fd_t *handle)
 	}
 }
 
-#if defined(__linux__)
-
 int mm_signalmgr_init(mm_signalmgr_t *mgr, mm_loop_t *loop)
 {
 	mm_list_init(&mgr->readers);
-	memset(&mgr->fd, 0, sizeof(mgr->fd));
-	mgr->fd.fd = -1;
-
-	sigset_t mask;
-	sigemptyset(&mask);
-	int rc;
-	rc = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
-	if (rc == -1) {
-		return -1;
-	}
-	mgr->fd.fd = rc;
-
-	rc = mm_loop_add_ro(loop, &mgr->fd, mm_signalmgr_on_read, mgr);
-	if (rc == -1) {
-		close(mgr->fd.fd);
-		mgr->fd.fd = -1;
-		return -1;
-	}
+	mgr->loop = loop;
+	sigemptyset(&mgr->pending);
 	return 0;
 }
 
 void mm_signalmgr_free(mm_signalmgr_t *mgr, mm_loop_t *loop)
 {
-	if (mgr->fd.fd == -1) {
-		return;
+	if (loop->poll->iface->sigset != NULL) {
+		loop->poll->iface->sigset(loop->poll, NULL, NULL, NULL, NULL);
 	}
-	mm_loop_delete(loop, &mgr->fd);
-	close(mgr->fd.fd);
-	mgr->fd.fd = -1;
+	sigemptyset(&mgr->pending);
 }
 
 int mm_signalmgr_set(mm_signalmgr_t *mgr, sigset_t *set, sigset_t *ignore)
 {
-	int rc;
-	rc = signalfd(mgr->fd.fd, set, SFD_NONBLOCK | SFD_CLOEXEC);
-	if (rc == -1) {
+	int signo;
+	while ((signo = mm_signalmgr_pending_pop(mgr)) != 0) {
+		mm_signalmgr_consume(signo);
+	}
+
+	mm_loop_t *loop = mgr->loop;
+	if (loop->poll->iface->sigset == NULL) {
+		errno = ENOSYS;
 		return -1;
 	}
-	assert(rc == mgr->fd.fd);
-	sigset_t mask;
-	sigfillset(&mask);
-	pthread_sigmask(SIG_UNBLOCK, &mask, NULL);
-	pthread_sigmask(SIG_BLOCK, set, NULL);
-	pthread_sigmask(SIG_BLOCK, ignore, NULL);
-	return 0;
+	return loop->poll->iface->sigset(loop->poll, set, ignore,
+					 mm_signalmgr_cb, mgr);
 }
 
 int mm_signalmgr_wait(mm_signalmgr_t *mgr, uint32_t time_ms)
 {
-	mm_errno_set(0);
-
 	while (1) {
-		struct signalfd_siginfo fdsi;
-		memset(&fdsi, 0, sizeof(fdsi));
-		int rc = read(mgr->fd.fd, &fdsi, sizeof(fdsi));
-		if (rc == sizeof(fdsi)) {
-			return fdsi.ssi_signo;
+		mm_errno_set(0);
+
+		/* a signal may have arrived while nobody was waiting */
+		int signo = mm_signalmgr_pending_pop(mgr);
+		if (signo != 0) {
+			mm_signalmgr_consume(signo);
+			return signo;
 		}
 
-		int err = errno;
+		mm_signalrd_t reader;
+		mm_list_init(&reader.link);
+		mm_list_append(&mgr->readers, &reader.link);
 
-		if (machine_errno_retryable(err)) {
-			mm_signalrd_t reader;
-			mm_list_init(&reader.link);
-			mm_list_append(&mgr->readers, &reader.link);
+		mm_call(&reader.call, MM_CALL_SIGNAL, time_ms);
 
-			mm_call(&reader.call, MM_CALL_SIGNAL, time_ms);
-
-			if (reader.call.status != 0) {
-				/* timedout or cancel */
-				if (!reader.signal) {
-					mm_list_unlink(&reader.link);
-				}
-				return -1;
+		if (reader.call.status != 0) {
+			/* timedout or cancel */
+			if (!reader.signal) {
+				mm_list_unlink(&reader.link);
 			}
-
-			continue;
+			return -1;
 		}
-
-		mm_errno_set(err);
-		return -1;
 	}
 
 	abort();
 }
-
-#else
-
-static volatile int mm_signalmgr_write_fd = -1;
-
-static void mm_signalmgr_handler(int signo)
-{
-	if (mm_signalmgr_write_fd != -1) {
-		uint8_t byte = (uint8_t)signo;
-		ssize_t rc = write(mm_signalmgr_write_fd, &byte, 1);
-		(void)rc;
-	}
-}
-
-int mm_signalmgr_init(mm_signalmgr_t *mgr, mm_loop_t *loop)
-{
-	mm_list_init(&mgr->readers);
-	memset(&mgr->fd, 0, sizeof(mgr->fd));
-	mgr->fd.fd = -1;
-	mgr->write_fd = -1;
-
-	int fds[2];
-	if (pipe(fds) == -1) {
-		return -1;
-	}
-	fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-	fcntl(fds[0], F_SETFL, O_NONBLOCK);
-	fcntl(fds[1], F_SETFL, O_NONBLOCK);
-
-	mgr->fd.fd = fds[0];
-	mgr->write_fd = fds[1];
-
-	int rc;
-	rc = mm_loop_add_ro(loop, &mgr->fd, mm_signalmgr_on_read, mgr);
-	if (rc == -1) {
-		close(mgr->fd.fd);
-		close(mgr->write_fd);
-		mgr->fd.fd = -1;
-		mgr->write_fd = -1;
-		return -1;
-	}
-
-	mm_signalmgr_write_fd = mgr->write_fd;
-	return 0;
-}
-
-void mm_signalmgr_free(mm_signalmgr_t *mgr, mm_loop_t *loop)
-{
-	if (mgr->fd.fd == -1) {
-		return;
-	}
-	mm_loop_delete(loop, &mgr->fd);
-	close(mgr->fd.fd);
-	close(mgr->write_fd);
-	mgr->fd.fd = -1;
-	mgr->write_fd = -1;
-	mm_signalmgr_write_fd = -1;
-}
-
-int mm_signalmgr_set(mm_signalmgr_t *mgr, sigset_t *set, sigset_t *ignore)
-{
-	(void)mgr;
-
-	/*
-	 * make sure none of the requested signals stay blocked, so that
-	 * our handler actually gets invoked on delivery
-	 */
-	sigset_t mask;
-	sigfillset(&mask);
-	pthread_sigmask(SIG_UNBLOCK, &mask, NULL);
-
-	int sig;
-	for (sig = 1; sig < NSIG; sig++) {
-		if (set && sigismember(set, sig)) {
-			struct sigaction sa;
-			memset(&sa, 0, sizeof(sa));
-			sa.sa_handler = mm_signalmgr_handler;
-			sigemptyset(&sa.sa_mask);
-			sa.sa_flags = 0;
-			if (sigaction(sig, &sa, NULL) == -1) {
-				/*
-				 * some signals (e.g. SIGKILL/SIGSTOP)
-				 * cannot be handled, ignore failure
-				 */
-			}
-		}
-		if (ignore && sigismember(ignore, sig)) {
-			signal(sig, SIG_IGN);
-		}
-	}
-
-	return 0;
-}
-
-int mm_signalmgr_wait(mm_signalmgr_t *mgr, uint32_t time_ms)
-{
-	mm_errno_set(0);
-
-	while (1) {
-		uint8_t byte = 0;
-		int rc = read(mgr->fd.fd, &byte, sizeof(byte));
-		if (rc == sizeof(byte)) {
-			return (int)byte;
-		}
-
-		int err = errno;
-
-		if (machine_errno_retryable(err)) {
-			mm_signalrd_t reader;
-			mm_list_init(&reader.link);
-			mm_list_append(&mgr->readers, &reader.link);
-
-			mm_call(&reader.call, MM_CALL_SIGNAL, time_ms);
-
-			if (reader.call.status != 0) {
-				/* timedout or cancel */
-				if (!reader.signal) {
-					mm_list_unlink(&reader.link);
-				}
-				return -1;
-			}
-
-			continue;
-		}
-
-		mm_errno_set(err);
-		return -1;
-	}
-
-	abort();
-}
-
-#endif
 
 MACHINE_API int machine_signal_init(sigset_t *set, sigset_t *ignore)
 {
