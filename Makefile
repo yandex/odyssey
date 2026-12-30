@@ -266,7 +266,7 @@ ci-unittests:
 		--build-arg odyssey_cc=$(ODYSSEY_CC) \
 		--build-arg odyssey_cmake_extra="$(ODYSSEY_CMAKE_EXTRA)" \
 		--tag=odyssey/unit-test-runner .
-	docker run --init odyssey/unit-test-runner
+	docker run --init --security-opt seccomp=unconfined odyssey/unit-test-runner
 
 ci-build-check-ubuntu:
 	docker build \
