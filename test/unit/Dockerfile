@@ -24,6 +24,7 @@ RUN apt-get update -o Acquire::AllowInsecureRepositories=true && apt-get install
     postgresql-client \
     procps \
     python3 \
+    llvm \
     libpthread-stubs0-dev libclang-rt-dev libzstd-dev
 
 RUN mkdir /odyssey

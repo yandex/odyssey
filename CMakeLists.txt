@@ -96,6 +96,9 @@ endif()
 # libatomic. Some targets (e.g. s390x) define __GCC_HAVE_SYNC_COMPARE_AND_SWAP_16
 # but still emit an unresolvable __sync_val_compare_and_swap_16 call, so check
 # that the builtin actually links. Otherwise lf-stack falls back to a spinlock.
+# TSAN builds use the fallback as well: tsan cannot instrument the 16-byte
+# CAS (it models it as an 8-byte atomic), so the lock-free path would be
+# reported as racy.
 include(CheckCSourceCompiles)
 set(CMAKE_REQUIRED_FLAGS "${COMMON_CFLAGS}")
 check_c_source_compiles("
@@ -105,7 +108,7 @@ int main(void)
 	return (int)__sync_val_compare_and_swap(&v, (__int128_t)0, (__int128_t)1);
 }" MM_HAVE_SYNC_CAS_16)
 unset(CMAKE_REQUIRED_FLAGS)
-if(MM_HAVE_SYNC_CAS_16)
+if(MM_HAVE_SYNC_CAS_16 AND NOT "${CMAKE_BUILD_TYPE}" STREQUAL "TSAN")
     add_definitions(-DMM_HAVE_SYNC_CAS_16)
 endif()
 
