@@ -81,6 +81,12 @@ void mm_signalmgr_free(mm_signalmgr_t *mgr, mm_loop_t *loop)
 
 int mm_signalmgr_set(mm_signalmgr_t *mgr, sigset_t *set, sigset_t *ignore)
 {
+	/*
+	 * drop the signals observed for the previous registration:
+	 * they must not be handed out to the new subscribers; on the
+	 * kqueue platforms they are also consumed here so that they
+	 * never get delivered with the default disposition later
+	 */
 	int signo;
 	while ((signo = mm_signalmgr_pending_pop(mgr)) != 0) {
 		mm_signalmgr_consume(signo);

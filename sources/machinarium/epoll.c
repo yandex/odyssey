@@ -323,16 +323,6 @@ static int mm_epoll_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
 		}
 	}
 
-	sigset_t all;
-	sigfillset(&all);
-	pthread_sigmask(SIG_UNBLOCK, &all, NULL);
-	if (set) {
-		pthread_sigmask(SIG_BLOCK, set, NULL);
-	}
-	if (ignore) {
-		pthread_sigmask(SIG_BLOCK, ignore, NULL);
-	}
-
 	sigset_t mask;
 	sigemptyset(&mask);
 	if (set) {
@@ -350,8 +340,27 @@ static int mm_epoll_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
 		}
 	}
 
+	/*
+	 * bind the filter before touching the thread signal mask: a
+	 * signal already pending stays pending (it is blocked) and
+	 * becomes readable through the fd, so nothing gets delivered
+	 * with the default disposition
+	 */
 	if (signalfd(epoll->signal.fd, &mask, 0) == -1) {
 		return -1;
+	}
+
+	/*
+	 * signalfd delivers only blocked signals, so block what we
+	 * watch; never unblock: a signal that leaves the watched set
+	 * stays blocked, so it can never be delivered with the
+	 * default disposition behind the signal manager
+	 */
+	if (set) {
+		pthread_sigmask(SIG_BLOCK, set, NULL);
+	}
+	if (ignore) {
+		pthread_sigmask(SIG_BLOCK, ignore, NULL);
 	}
 
 	epoll->signal.cb = cb;

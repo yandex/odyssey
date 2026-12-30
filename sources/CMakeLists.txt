@@ -482,6 +482,7 @@ set(od_test_src
     tests/machinarium/test_eventfd.c
     tests/machinarium/test_signal0.c
     tests/machinarium/test_signal1.c
+    tests/machinarium/test_signal2.c
     tests/machinarium/test_channel_create.c
     tests/machinarium/test_channel_rw0.c
     tests/machinarium/test_channel_rw1.c

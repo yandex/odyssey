@@ -281,6 +281,32 @@ static int mm_kqueue_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
 {
 	mm_kqueue_t *kq = (mm_kqueue_t *)poll;
 
+	/* discard the ignored signals: a pending signal whose
+	 * disposition becomes SIG_IGN is ignored as well */
+	if (ignore) {
+		for (int signo = 1; signo < NSIG; ++signo) {
+			if (sigismember(ignore, signo)) {
+				signal(signo, SIG_IGN);
+			}
+		}
+	}
+
+	/*
+	 * EVFILT_SIGNAL observes the signals even when they are
+	 * blocked; block what we watch so that their default
+	 * disposition (e.g. process termination) never runs. never
+	 * unblock: a signal that leaves the watched set stays
+	 * blocked, so it can never be delivered with the default
+	 * disposition behind the signal manager
+	 */
+	if (set) {
+		pthread_sigmask(SIG_BLOCK, set, NULL);
+	}
+	if (ignore) {
+		pthread_sigmask(SIG_BLOCK, ignore, NULL);
+	}
+
+	/* remove the previously registered signal notes */
 	for (int signo = 1; signo < NSIG; ++signo) {
 		if (!sigismember(&kq->signal.set, signo)) {
 			continue;
@@ -296,27 +322,13 @@ static int mm_kqueue_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
 
 	sigemptyset(&kq->signal.set);
 
-	if (ignore) {
-		for (int signo = 1; signo < NSIG; ++signo) {
-			if (sigismember(ignore, signo)) {
-				signal(signo, SIG_IGN);
-			}
-		}
-	}
-
-	sigset_t all;
-	sigfillset(&all);
-	pthread_sigmask(SIG_UNBLOCK, &all, NULL);
-	if (set) {
-		pthread_sigmask(SIG_BLOCK, set, NULL);
-	}
-	if (ignore) {
-		pthread_sigmask(SIG_BLOCK, ignore, NULL);
-	}
-
+	/* register a note per watched signal */
 	if (set) {
 		for (int sig = 1; sig < NSIG; sig++) {
 			if (!sigismember(set, sig)) {
+				continue;
+			}
+			if (ignore && sigismember(ignore, sig)) {
 				continue;
 			}
 			if (sig == SIGKILL || sig == SIGSTOP) {
@@ -332,6 +344,27 @@ static int mm_kqueue_sigset(mm_poll_t *poll, sigset_t *set, sigset_t *ignore,
 			}
 			sigaddset(&kq->signal.set, sig);
 			kq->count++;
+		}
+	}
+
+	/*
+	 * EVFILT_SIGNAL does not report the signals that are already
+	 * pending at the time of registration: hand them over to the
+	 * signal manager right away. they stay pending (blocked) and
+	 * are consumed by the manager on wait
+	 */
+	if (cb != NULL) {
+		sigset_t pending;
+		sigemptyset(&pending);
+		sigpending(&pending);
+		for (int signo = 1; signo < NSIG; signo++) {
+			if (!sigismember(&pending, signo)) {
+				continue;
+			}
+			if (!sigismember(&kq->signal.set, signo)) {
+				continue;
+			}
+			cb(arg, signo);
 		}
 	}
 
