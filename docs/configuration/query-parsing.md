@@ -45,7 +45,8 @@ needed.
 `SET odyssey.parser_mode = 'full'` or `'mini'` overrides simple-query parsing
 for this session. It requires `virtual_processing` and query parsing to be enabled.
 `SHOW odyssey.parser_mode` reports the effective mode;
-`SET odyssey.parser_mode = DEFAULT` restores the configuration.
+`SET odyssey.parser_mode = DEFAULT` or `RESET odyssey.parser_mode` restores
+the configuration.
 
 `disabled` is only available through `query_parsing_mode`. With parsing disabled,
 virtual `SET`/`SHOW` reach PostgreSQL. PostgreSQL may accept `SET odyssey.parser_mode`

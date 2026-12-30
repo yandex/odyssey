@@ -69,6 +69,9 @@ int od_sql_minimal_keyword_lookup(const char *str, size_t len)
 		KW("plans", KW_PLANS);
 		KW("prepare", KW_PREPARE);
 		break;
+	case 'r':
+		KW("reset", KW_RESET);
+		break;
 	case 's':
 		KW("sequences", KW_SEQUENCES);
 		KW("session", KW_SESSION);
