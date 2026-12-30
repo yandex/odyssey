@@ -17,6 +17,7 @@ typedef struct {
 	mm_poll_t poll;
 	struct io_uring ring;
 	mm_list_t pending;
+	mm_list_t prepared;
 } mm_uring_loop_t;
 
 static mm_poll_t *mm_uring_loop_create(void)
@@ -34,6 +35,7 @@ static mm_poll_t *mm_uring_loop_create(void)
 	}
 	loop->poll.iface = &mm_uring_if;
 	mm_list_init(&loop->pending);
+	mm_list_init(&loop->prepared);
 	return &loop->poll;
 }
 
@@ -96,15 +98,17 @@ static int mm_uring_loop_step(mm_poll_t *poll, int timeout)
 		mm_list_t *link = mm_list_pop(&loop->pending);
 		mm_uring_op_t *op = mm_container_of(link, mm_uring_op_t, link);
 		op->state = MM_URING_OP_PREPARED;
+		mm_list_append(&loop->prepared, link);
 		op->prepare(op, sqe);
 		io_uring_sqe_set_data(sqe, op);
 	}
 
+	unsigned queued = io_uring_sq_ready(ring);
 #ifdef MM_LIBURING_2_2
 	/* liburing 2.2 can wait twice when submitting with a timeout.
 	 * Submit now and let the next loop iteration recompute the timeout.
 	 */
-	if (timeout > 0 && io_uring_sq_ready(ring)) {
+	if (timeout > 0 && queued) {
 		timeout = 0;
 	}
 #endif
@@ -115,6 +119,14 @@ static int mm_uring_loop_step(mm_poll_t *poll, int timeout)
 	struct io_uring_cqe *cqe;
 	int rc = io_uring_submit_and_wait_timeout(
 		ring, &cqe, timeout != 0, timeout > 0 ? &ts : NULL, NULL);
+	/* The kernel may consume only part of the SQ, even if the wait fails. */
+	unsigned submitted = queued - io_uring_sq_ready(ring);
+	for (unsigned i = 0; i < submitted; i++) {
+		mm_list_t *link = mm_list_pop(&loop->prepared);
+		mm_uring_op_t *op = mm_container_of(link, mm_uring_op_t, link);
+		op->state = MM_URING_OP_SUBMITTED;
+	}
+
 	if (rc < 0 && rc != -ETIME && rc != -EINTR && rc != -EAGAIN &&
 	    rc != -EBUSY) {
 		errno = -rc;

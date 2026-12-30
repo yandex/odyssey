@@ -16,7 +16,8 @@ struct mm_uring_op {
 	enum {
 		MM_URING_OP_IDLE,
 		MM_URING_OP_PENDING,
-		MM_URING_OP_PREPARED
+		MM_URING_OP_PREPARED, /* SQE still in the submission queue */
+		MM_URING_OP_SUBMITTED /* kernel consumed the SQE */
 	} state;
 	void (*prepare)(mm_uring_op_t *, struct io_uring_sqe *);
 	void (*complete)(mm_uring_op_t *, int result, unsigned flags);
