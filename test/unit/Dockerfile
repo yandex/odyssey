@@ -34,6 +34,7 @@ COPY ./test/bin/ody-start ./test/bin/ody-stop /usr/bin/
 
 ARG odyssey_cc
 ENV CC=${odyssey_cc}
+ENV BUILD_TYPE=${build_type}
 
 ARG odyssey_cmake_extra=""
 ENV ODYSSEY_CMAKE_EXTRA=${odyssey_cmake_extra}
