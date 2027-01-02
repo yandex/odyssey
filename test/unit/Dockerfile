@@ -24,6 +24,7 @@ RUN apt-get update -o Acquire::AllowInsecureRepositories=true && apt-get install
     postgresql-client \
     procps \
     python3 \
+    llvm \
     libpthread-stubs0-dev libclang-rt-dev libzstd-dev
 
 RUN mkdir /odyssey
@@ -34,6 +35,7 @@ COPY ./test/bin/ody-start ./test/bin/ody-stop /usr/bin/
 
 ARG odyssey_cc
 ENV CC=${odyssey_cc}
+ENV BUILD_TYPE=${build_type}
 
 ARG odyssey_cmake_extra=""
 ENV ODYSSEY_CMAKE_EXTRA=${odyssey_cmake_extra}

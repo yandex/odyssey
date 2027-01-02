@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: ${{ matrix.target-arch == 'linux/s390x' && 90 || 20 }}
     strategy:
       matrix:
-        build-type: ['build_release', 'build_dbg', 'build_asan']
+        build-type: ['build_release', 'build_dbg', 'build_asan', 'build_tsan']
         target-arch: ['linux/amd64']
         cc: ['gcc', 'clang']
         include:
